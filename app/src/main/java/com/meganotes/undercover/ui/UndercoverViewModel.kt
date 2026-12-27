@@ -1,0 +1,201 @@
+package com.meganotes.undercover.ui
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import com.meganotes.undercover.data.WordRepository
+import com.meganotes.undercover.game.GameState
+import com.meganotes.undercover.game.UndercoverGameEngine
+import java.io.Serializable
+
+data class SetupUiState(
+    val playerNames: List<String> = List(4) { "Joueur ${it + 1}" },
+    val selectedThemeIds: Set<String> = WordRepository.themes.map { it.id }.toSet(),
+    val errorMessage: String? = null
+) : Serializable
+
+class UndercoverViewModel(
+    private val savedStateHandle: SavedStateHandle
+) : ViewModel() {
+    private var engine = UndercoverGameEngine()
+
+    internal constructor(
+        savedStateHandle: SavedStateHandle,
+        engine: UndercoverGameEngine
+    ) : this(savedStateHandle) {
+        this.engine = engine
+    }
+
+    var setupUiState: SetupUiState by mutableStateOf(
+        savedStateHandle.get<SetupUiState>(SETUP_STATE_KEY) ?: SetupUiState()
+    )
+        private set
+
+    var gameState: GameState? by mutableStateOf(
+        savedStateHandle.get<GameState>(GAME_STATE_KEY)
+    )
+        private set
+
+    fun onPlayerNameChange(index: Int, name: String) {
+        updateSetup { current ->
+            current.copy(
+                playerNames = current.playerNames.mapIndexed { playerIndex, currentName ->
+                    if (playerIndex == index) {
+                        name.take(UndercoverGameEngine.MAX_PLAYER_NAME_LENGTH)
+                    } else {
+                        currentName
+                    }
+                },
+                errorMessage = null
+            )
+        }
+    }
+
+    fun addPlayer() {
+        updateSetup { current ->
+            if (current.playerNames.size < UndercoverGameEngine.MAX_PLAYERS) {
+                current.copy(
+                    playerNames = current.playerNames + "Joueur ${current.playerNames.size + 1}",
+                    errorMessage = null
+                )
+            } else {
+                current
+            }
+        }
+    }
+
+    fun removePlayer() {
+        updateSetup { current ->
+            if (current.playerNames.size > UndercoverGameEngine.MIN_PLAYERS) {
+                current.copy(
+                    playerNames = current.playerNames.dropLast(1),
+                    errorMessage = null
+                )
+            } else {
+                current
+            }
+        }
+    }
+
+    fun toggleTheme(themeId: String) {
+        updateSetup { current ->
+            val selectedThemes = current.selectedThemeIds.toMutableSet()
+            if (!selectedThemes.add(themeId)) {
+                selectedThemes.remove(themeId)
+            }
+            current.copy(
+                selectedThemeIds = selectedThemes,
+                errorMessage = null
+            )
+        }
+    }
+
+    fun selectAllThemes() {
+        updateSetup { current ->
+            current.copy(
+                selectedThemeIds = WordRepository.themes.map { it.id }.toSet(),
+                errorMessage = null
+            )
+        }
+    }
+
+    fun clearThemes() {
+        updateSetup { current ->
+            current.copy(
+                selectedThemeIds = emptySet(),
+                errorMessage = null
+            )
+        }
+    }
+
+    fun startGame() {
+        startNewGame(previousState = null)
+    }
+
+    fun rematch(expectedState: GameState) {
+        if (gameState !== expectedState) return
+        startNewGame(previousState = expectedState)
+    }
+
+    fun editGame() {
+        gameState = null
+        savedStateHandle.remove<GameState>(GAME_STATE_KEY)
+        updateSetup { current -> current.copy(errorMessage = null) }
+    }
+
+    fun onRevealWord(expectedState: GameState) =
+        updateGame(expectedState) { engine.revealWord(it) }
+
+    fun onWordHidden(expectedState: GameState) =
+        updateGame(expectedState) { engine.wordHidden(it) }
+
+    fun onClueSubmitted(expectedState: GameState) =
+        updateGame(expectedState) { engine.clueSubmitted(it) }
+
+    fun onVotingStarted(expectedState: GameState) =
+        updateGame(expectedState) { engine.votingStarted(it) }
+
+    fun onVote(expectedState: GameState, suspectId: Int) =
+        updateGame(expectedState) { engine.vote(it, suspectId) }
+
+    fun onNextRound(expectedState: GameState) =
+        updateGame(expectedState) { engine.nextRound(it) }
+
+    fun onFinalGuessStarted(expectedState: GameState) =
+        updateGame(expectedState) { engine.finalGuessStarted(it) }
+
+    fun onFinalGuess(expectedState: GameState, guess: String) =
+        updateGame(expectedState) { engine.submitFinalGuess(it, guess) }
+
+    fun onAppBackgrounded() {
+        val current = gameState ?: return
+        updateGame(current) { engine.concealPrivateScreen(it) }
+    }
+
+    private fun startNewGame(previousState: GameState?) {
+        val names = setupUiState.playerNames.map { it.trim() }
+        val themes = WordRepository.themes.filter { it.id in setupUiState.selectedThemeIds }
+        try {
+            val newGame = engine.start(names, themes, previousState)
+            gameState = newGame
+            savedStateHandle[GAME_STATE_KEY] = newGame
+            updateSetup { current ->
+                current.copy(
+                    playerNames = names,
+                    errorMessage = null
+                )
+            }
+        } catch (error: IllegalArgumentException) {
+            updateSetup { current -> current.copy(errorMessage = error.message) }
+        }
+    }
+
+    private fun updateSetup(transform: (SetupUiState) -> SetupUiState) {
+        val current = setupUiState
+        val updated = transform(current)
+        if (updated !== current) {
+            setupUiState = updated
+            savedStateHandle[SETUP_STATE_KEY] = updated
+        }
+    }
+
+    private fun updateGame(
+        expectedState: GameState,
+        transform: (GameState) -> GameState
+    ) {
+        val current = gameState
+        if (current !== expectedState) return
+        val updated = transform(current)
+        if (updated !== current) {
+            gameState = updated
+            savedStateHandle[GAME_STATE_KEY] = updated
+        }
+    }
+
+    companion object {
+        internal const val GAME_STATE_KEY = "undercover_game_state"
+        internal const val SETUP_STATE_KEY = "undercover_setup_state"
+    }
+}
