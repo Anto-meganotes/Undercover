@@ -4,10 +4,9 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.ui.Modifier
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.meganotes.undercover.ui.UndercoverApp
+import com.meganotes.undercover.ui.UndercoverViewModel
 import com.meganotes.undercover.ui.theme.UndercoverTheme
 
 class MainActivity : ComponentActivity() {
@@ -16,9 +15,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             UndercoverTheme {
-                Surface(modifier = Modifier.fillMaxSize()) {
-                    Text("Undercover")
-                }
+                val viewModel: UndercoverViewModel = viewModel()
+                UndercoverApp(viewModel)
             }
         }
     }

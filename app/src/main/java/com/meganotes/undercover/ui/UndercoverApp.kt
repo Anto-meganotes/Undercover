@@ -1,0 +1,798 @@
+package com.meganotes.undercover.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.meganotes.undercover.data.WordRepository
+import com.meganotes.undercover.game.GamePhase
+import com.meganotes.undercover.game.GameState
+import com.meganotes.undercover.game.Player
+import com.meganotes.undercover.game.Winner
+import com.meganotes.undercover.game.WordTheme
+import com.meganotes.undercover.game.UndercoverGameEngine
+
+@Composable
+fun UndercoverApp(viewModel: UndercoverViewModel) {
+    val game = viewModel.gameState
+    Surface(
+        modifier = Modifier
+            .fillMaxSize()
+            .safeDrawingPadding(),
+        color = MaterialTheme.colorScheme.background
+    ) {
+        if (game == null) {
+            SetupScreen(
+                state = viewModel.setupUiState,
+                viewModel = viewModel,
+                modifier = Modifier.padding(16.dp)
+            )
+        } else {
+            GameScreen(
+                state = game,
+                viewModel = viewModel,
+                modifier = Modifier.padding(16.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun SetupScreen(
+    state: SetupUiState,
+    viewModel: UndercoverViewModel,
+    modifier: Modifier = Modifier
+) {
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(text = "🕵️", fontSize = 52.sp)
+                Text(
+                    text = "UNDERCOVER",
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = "Trouve l’infiltré parmi tes amis.",
+                    style = MaterialTheme.typography.bodyLarge,
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+        item {
+            PlayersCard(
+                playerNames = state.playerNames,
+                onNameChange = viewModel::onPlayerNameChange,
+                onAddPlayer = viewModel::addPlayer,
+                onRemovePlayer = viewModel::removePlayer
+            )
+        }
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Thèmes",
+                        style = MaterialTheme.typography.titleLarge,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "${state.selectedThemeIds.size}/${WordRepository.themes.size}",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                Row {
+                    TextButton(onClick = viewModel::selectAllThemes) {
+                        Text("Tout sélectionner")
+                    }
+                    TextButton(onClick = viewModel::clearThemes) {
+                        Text("Effacer")
+                    }
+                }
+                Text(
+                    text = "Choisis un ou plusieurs univers de mots.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        items(items = WordRepository.themes, key = { it.id }) { theme ->
+            ThemeSelectionRow(
+                theme = theme,
+                selected = theme.id in state.selectedThemeIds,
+                onToggle = { viewModel.toggleTheme(theme.id) }
+            )
+        }
+        item {
+            state.errorMessage?.let { message ->
+                Text(
+                    text = message,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+        item {
+            PrimaryButton(
+                label = "Commencer la partie",
+                onClick = viewModel::startGame
+            )
+        }
+        item {
+            Text(
+                text = "${WordRepository.totalPairs} paires de mots • ${WordRepository.themes.size} thèmes • 100 % hors ligne",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlayersCard(
+    playerNames: List<String>,
+    onNameChange: (Int, String) -> Unit,
+    onAddPlayer: () -> Unit,
+    onRemovePlayer: () -> Unit
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "Joueurs",
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.weight(1f)
+                )
+                FilledTonalIconButton(
+                    onClick = onRemovePlayer,
+                    enabled = playerNames.size > UndercoverGameEngine.MIN_PLAYERS
+                ) {
+                    Text("−", fontSize = 22.sp)
+                }
+                Text(
+                    text = playerNames.size.toString(),
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                )
+                FilledTonalIconButton(
+                    onClick = onAddPlayer,
+                    enabled = playerNames.size < UndercoverGameEngine.MAX_PLAYERS
+                ) {
+                    Text("+", fontSize = 22.sp)
+                }
+            }
+            playerNames.forEachIndexed { index, name ->
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { onNameChange(index, it) },
+                    label = { Text("Nom du joueur ${index + 1}") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            Text(
+                text = "De ${UndercoverGameEngine.MIN_PLAYERS} à ${UndercoverGameEngine.MAX_PLAYERS} joueurs sur le même appareil.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun ThemeSelectionRow(
+    theme: WordTheme,
+    selected: Boolean,
+    onToggle: () -> Unit
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Checkbox(checked = selected, onCheckedChange = { onToggle() })
+            Text(text = theme.emoji, fontSize = 26.sp)
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable(onClick = onToggle)
+                    .padding(horizontal = 8.dp, vertical = 8.dp)
+            ) {
+                Text(text = theme.name, style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = "${theme.pairs.size} paires",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun GameScreen(
+    state: GameState,
+    viewModel: UndercoverViewModel,
+    modifier: Modifier = Modifier
+) {
+    when (state.phase) {
+        GamePhase.WORD_HANDOFF -> HandoffScreen(
+            emoji = "🤫",
+            title = "À toi, ${state.activePlayer.name}",
+            description = "Passe l’appareil à ce joueur. Les autres ne doivent pas regarder l’écran.",
+            buttonLabel = "Voir mon mot",
+            onContinue = viewModel::onRevealWord,
+            modifier = modifier
+        )
+        GamePhase.WORD_REVEAL -> WordRevealScreen(
+            player = state.activePlayer,
+            onWordHidden = viewModel::onWordHidden,
+            modifier = modifier
+        )
+        GamePhase.CLUE -> ClueScreen(
+            state = state,
+            onClueSubmitted = viewModel::onClueSubmitted,
+            modifier = modifier
+        )
+        GamePhase.VOTE_HANDOFF -> HandoffScreen(
+            emoji = "🗳️",
+            title = "Vote secret",
+            description = "Passe l’appareil à ${state.activePlayer.name}. Chacun vote sans montrer son choix.",
+            buttonLabel = "Choisir un suspect",
+            onContinue = viewModel::onVotingStarted,
+            modifier = modifier
+        )
+        GamePhase.VOTE -> VoteScreen(
+            state = state,
+            onVote = viewModel::onVote,
+            modifier = modifier
+        )
+        GamePhase.ROUND_RESULT -> RoundResultScreen(
+            state = state,
+            onNextRound = viewModel::onNextRound,
+            modifier = modifier
+        )
+        GamePhase.FINAL_HANDOFF -> HandoffScreen(
+            emoji = "🕵️",
+            title = "L’Undercover a été éliminé !",
+            description = "${state.activePlayer.name} a une dernière chance : retrouver le mot des civils pour gagner.",
+            buttonLabel = "Voir les propositions",
+            onContinue = viewModel::onFinalGuessStarted,
+            modifier = modifier
+        )
+        GamePhase.FINAL_GUESS -> FinalGuessScreen(
+            state = state,
+            onFinalGuess = viewModel::onFinalGuess,
+            modifier = modifier
+        )
+        GamePhase.GAME_OVER -> GameOverScreen(
+            state = state,
+            onRematch = viewModel::startGame,
+            onEditGame = viewModel::editGame,
+            modifier = modifier
+        )
+    }
+}
+
+@Composable
+private fun HandoffScreen(
+    emoji: String,
+    title: String,
+    description: String,
+    buttonLabel: String,
+    onContinue: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    CenteredGameContent(modifier = modifier) {
+        Text(text = emoji, fontSize = 64.sp)
+        Spacer(modifier = Modifier.height(16.dp))
+        Text(
+            text = title,
+            style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        Text(
+            text = description,
+            style = MaterialTheme.typography.bodyLarge,
+            textAlign = TextAlign.Center,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.height(28.dp))
+        PrimaryButton(label = buttonLabel, onClick = onContinue)
+    }
+}
+
+@Composable
+private fun WordRevealScreen(
+    player: Player,
+    onWordHidden: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    CenteredGameContent(modifier = modifier) {
+        Text(
+            text = player.name,
+            style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.primary
+        )
+        Text(
+            text = "Ton mot secret",
+            style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier.padding(top = 8.dp, bottom = 16.dp)
+        )
+        Card(
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.primaryContainer
+            ),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = player.word,
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(32.dp)
+            )
+        }
+        Text(
+            text = "Mémorise ce mot sans le montrer. Tu devras donner un indice sans jamais le prononcer.",
+            style = MaterialTheme.typography.bodyLarge,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(vertical = 20.dp)
+        )
+        PrimaryButton(label = "J’ai mémorisé mon mot", onClick = onWordHidden)
+    }
+}
+
+@Composable
+private fun ClueScreen(
+    state: GameState,
+    onClueSubmitted: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val playerNumber = state.activePlayers.indexOfFirst { it.id == state.activePlayerId } + 1
+    CenteredGameContent(modifier = modifier) {
+        Text(
+            text = "MANCHE ${state.round}",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary
+        )
+        Text(
+            text = state.activePlayer.name,
+            style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(vertical = 12.dp)
+        )
+        Text(
+            text = "Donne un indice à voix haute",
+            style = MaterialTheme.typography.titleLarge,
+            textAlign = TextAlign.Center
+        )
+        Text(
+            text = "Utilise un mot ou une courte expression. Ne prononce jamais ton mot secret et ne montre pas ton écran.",
+            style = MaterialTheme.typography.bodyLarge,
+            textAlign = TextAlign.Center,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(vertical = 16.dp)
+        )
+        Text(
+            text = "Joueur $playerNumber sur ${state.activePlayers.size}",
+            style = MaterialTheme.typography.bodyMedium
+        )
+        Spacer(modifier = Modifier.height(24.dp))
+        PrimaryButton(label = "Indice donné", onClick = onClueSubmitted)
+    }
+}
+
+@Composable
+private fun VoteScreen(
+    state: GameState,
+    onVote: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var selectedId by remember(state.activePlayerId) { mutableStateOf<Int?>(null) }
+    ScrollingGameContent(modifier = modifier) {
+        Text(
+            text = "VOTE SECRET",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary
+        )
+        Text(
+            text = "${state.activePlayer.name}, qui est l’Undercover ?",
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center
+        )
+        Text(
+            text = "Sélectionne un joueur puis confirme ton vote.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
+        )
+        state.activePlayers.filterNot { it.id == state.activePlayerId }.forEach { player ->
+            val selected = selectedId == player.id
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { selectedId = player.id },
+                border = if (selected) {
+                    BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+                } else {
+                    null
+                },
+                colors = CardDefaults.cardColors(
+                    containerColor = if (selected) {
+                        MaterialTheme.colorScheme.secondaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant
+                    }
+                )
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RadioButton(
+                        selected = selected,
+                        onClick = { selectedId = player.id }
+                    )
+                    Text(
+                        text = player.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+        PrimaryButton(
+            label = "Confirmer mon vote",
+            onClick = { selectedId?.let(onVote) },
+            enabled = selectedId != null
+        )
+    }
+}
+
+@Composable
+private fun RoundResultScreen(
+    state: GameState,
+    onNextRound: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val eliminatedPlayer = state.eliminatedPlayerId?.let(state::playerById)
+    ScrollingGameContent(modifier = modifier) {
+        Text(
+            text = if (state.voteTie) "Égalité !" else "${eliminatedPlayer?.name} est éliminé",
+            style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center
+        )
+        Text(
+            text = if (state.voteTie) {
+                "Les votes sont à égalité. Personne ne quitte la partie."
+            } else {
+                "C’était un civil. L’Undercover est toujours parmi vous !"
+            },
+            style = MaterialTheme.typography.bodyLarge,
+            textAlign = TextAlign.Center,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        VoteSummary(state)
+        PrimaryButton(label = "Manche suivante", onClick = onNextRound)
+    }
+}
+
+@Composable
+private fun FinalGuessScreen(
+    state: GameState,
+    onFinalGuess: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    ScrollingGameContent(modifier = modifier) {
+        Text(
+            text = "DERNIÈRE CHANCE",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary
+        )
+        Text(
+            text = state.activePlayer.name,
+            style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(vertical = 8.dp)
+        )
+        Text(
+            text = "Quel était le mot des civils ?",
+            style = MaterialTheme.typography.titleLarge,
+            textAlign = TextAlign.Center
+        )
+        Spacer(modifier = Modifier.height(20.dp))
+        state.finalOptions.forEach { option ->
+            OutlinedButton(
+                onClick = { onFinalGuess(option) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp)
+                    .heightIn(min = 52.dp)
+            ) {
+                Text(text = option, textAlign = TextAlign.Center)
+            }
+        }
+        Text(
+            text = "Ta réponse est définitive.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 12.dp)
+        )
+    }
+}
+
+@Composable
+private fun GameOverScreen(
+    state: GameState,
+    onRematch: () -> Unit,
+    onEditGame: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val undercoverWins = state.winner == Winner.UNDERCOVER
+    ScrollingGameContent(modifier = modifier) {
+        Text(text = if (undercoverWins) "🕵️" else "😇", fontSize = 56.sp)
+        Text(
+            text = if (undercoverWins) "L’Undercover gagne !" else "Les civils gagnent !",
+            style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.primary,
+            textAlign = TextAlign.Center
+        )
+        Text(
+            text = when {
+                state.finalGuess != null && undercoverWins -> "L’Undercover a trouvé le mot des civils."
+                state.finalGuess != null -> "L’Undercover a choisi le mauvais mot."
+                undercoverWins -> "Les civils ne sont plus assez nombreux."
+                else -> "L’Undercover a été démasqué."
+            },
+            style = MaterialTheme.typography.bodyLarge,
+            textAlign = TextAlign.Center
+        )
+        Card(
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.primaryContainer
+            ),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "Mot des civils",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+                Text(
+                    text = state.pair.civilian,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+                Text(
+                    text = "Mot de l’Undercover",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.padding(top = 8.dp)
+                )
+                Text(
+                    text = state.pair.undercover,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+                state.finalGuess?.let { guess ->
+                    Text(
+                        text = "Dernière proposition : $guess",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(top = 8.dp)
+                    )
+                }
+            }
+        }
+        VoteSummary(state)
+        Text(
+            text = "Les rôles",
+            style = MaterialTheme.typography.titleLarge,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                state.players.forEach { player ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = player.name,
+                            style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                text = if (player.isUndercover) "🕵️ Undercover" else "😇 Civil",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (player.isUndercover) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                            if (player.eliminated) {
+                                Text(
+                                    text = "Éliminé",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        PrimaryButton(label = "Revanche", onClick = onRematch)
+        OutlinedButton(
+            onClick = onEditGame,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 52.dp)
+        ) {
+            Text("Modifier les joueurs ou les thèmes")
+        }
+    }
+}
+
+@Composable
+private fun VoteSummary(state: GameState) {
+    val counts = state.votes.values.groupingBy { it }.eachCount()
+    if (counts.isEmpty()) return
+    val rankedPlayers = state.players
+        .filter { counts.containsKey(it.id) }
+        .sortedByDescending { counts.getValue(it.id) }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = "Résultat des votes",
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                rankedPlayers.forEach { player ->
+                    val count = counts.getValue(player.id)
+                    Row {
+                        Text(
+                            text = player.name,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text("$count ${if (count > 1) "votes" else "vote"}")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CenteredGameContent(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(vertical = 16.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        content = content
+    )
+}
+
+@Composable
+private fun ScrollingGameContent(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        content = content
+    )
+}
+
+@Composable
+private fun PrimaryButton(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
+) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.titleMedium,
+            textAlign = TextAlign.Center
+        )
+    }
+}
