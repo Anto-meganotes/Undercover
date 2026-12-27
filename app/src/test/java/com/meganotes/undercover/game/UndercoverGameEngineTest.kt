@@ -5,6 +5,7 @@ import kotlin.random.Random
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertThrows
 import org.junit.Test
@@ -175,6 +176,82 @@ class UndercoverGameEngineTest {
             assertEquals(3, state.players.size)
             assertEquals(4, state.finalOptions.size)
         }
+    }
+
+    @Test
+    fun startStoresThemeName() {
+        val state = engine().start(names.take(3), listOf(themes.first()))
+
+        assertEquals(themes.first().name, state.themeName)
+    }
+
+    @Test
+    fun startRejectsNamesThatAreTooLong() {
+        val gameEngine = engine()
+        val longName = "A".repeat(UndercoverGameEngine.MAX_PLAYER_NAME_LENGTH + 1)
+
+        assertThrows(IllegalArgumentException::class.java) {
+            gameEngine.start(listOf(longName, "Bruno", "Chloé"), listOf(themes.first()))
+        }
+    }
+
+    @Test
+    fun privateWordCanBeConcealedWithoutAdvancingPlayer() {
+        val gameEngine = engine()
+        var state = gameEngine.start(names.take(4), listOf(themes.first()))
+        state = gameEngine.revealWord(state)
+        val playerId = state.activePlayerId
+
+        state = gameEngine.concealPrivateScreen(state)
+
+        assertEquals(GamePhase.WORD_HANDOFF, state.phase)
+        assertEquals(playerId, state.activePlayerId)
+
+        state = gameEngine.revealWord(state)
+        state = gameEngine.wordHidden(state)
+        assertEquals(1, state.activePlayerId)
+    }
+
+    @Test
+    fun privateVoteCanBeConcealedWithoutAddingVote() {
+        val gameEngine = engine()
+        val voteState = reachVote(
+            gameEngine,
+            gameEngine.start(names.take(3), listOf(themes.first()))
+        )
+        val voterId = voteState.activePlayerId
+
+        val concealedState = gameEngine.concealPrivateScreen(voteState)
+
+        assertEquals(GamePhase.VOTE_HANDOFF, concealedState.phase)
+        assertEquals(voterId, concealedState.activePlayerId)
+        assertTrue(concealedState.votes.isEmpty())
+    }
+
+    @Test
+    fun finalGuessCanBeConcealedWithoutLosingPlayer() {
+        val gameEngine = engine()
+        val finalState = reachFinalGuess(gameEngine, names.take(4))
+        val guessState = gameEngine.finalGuessStarted(finalState)
+
+        val concealedState = gameEngine.concealPrivateScreen(guessState)
+
+        assertEquals(GamePhase.FINAL_HANDOFF, concealedState.phase)
+        assertEquals(finalState.activePlayerId, concealedState.activePlayerId)
+    }
+
+    @Test
+    fun rematchAvoidsPreviousPairAndUndercover() {
+        val gameEngine = engine()
+        val firstState = gameEngine.start(names.take(4), themes)
+
+        val secondState = gameEngine.start(names.take(4), themes, firstState)
+
+        assertNotEquals(firstState.pair, secondState.pair)
+        assertNotEquals(
+            firstState.players.single { it.isUndercover }.name,
+            secondState.players.single { it.isUndercover }.name
+        )
     }
 
     private fun reachFinalGuess(
