@@ -5,13 +5,20 @@ import kotlin.random.Random
 class UndercoverGameEngine(
     private val random: Random = Random.Default
 ) {
-    fun start(playerNames: List<String>, themes: List<WordTheme>): GameState {
+    fun start(
+        playerNames: List<String>,
+        themes: List<WordTheme>,
+        previousState: GameState? = null
+    ): GameState {
         val names = playerNames.map { it.trim() }
         require(names.size in MIN_PLAYERS..MAX_PLAYERS) {
             "La partie doit réunir entre $MIN_PLAYERS et $MAX_PLAYERS joueurs."
         }
         require(names.all { it.isNotEmpty() }) {
             "Donne un nom à chaque joueur."
+        }
+        require(names.all { it.length <= MAX_PLAYER_NAME_LENGTH }) {
+            "Les noms sont limités à $MAX_PLAYER_NAME_LENGTH caractères."
         }
         require(names.map { it.lowercase() }.distinct().size == names.size) {
             "Chaque joueur doit avoir un nom différent."
@@ -26,13 +33,34 @@ class UndercoverGameEngine(
             "Les thèmes sélectionnés ne contiennent pas assez de mots différents."
         }
 
-        val pair = pairs.random(random)
+        val themedPairs = themes.flatMap { theme ->
+            theme.pairs.map { theme.name to it }
+        }
+        val pairChoices = previousState?.let { previous ->
+            themedPairs.filterNot { it.second == previous.pair }
+        } ?: themedPairs
+        val selectedPair = if (pairChoices.isEmpty()) {
+            themedPairs.random(random)
+        } else {
+            pairChoices.random(random)
+        }
+        val pair = selectedPair.second
         val distractors = civilianWords
             .filterNot { it == pair.civilian }
             .shuffled(random)
             .take(FINAL_OPTIONS_COUNT - 1)
         val finalOptions = (listOf(pair.civilian) + distractors).shuffled(random)
-        val undercoverId = random.nextInt(names.size)
+        val previousUndercoverName = previousState?.players
+            ?.singleOrNull { it.isUndercover }
+            ?.name
+        val undercoverCandidates = names.indices.filter { index ->
+            previousUndercoverName == null || names[index] != previousUndercoverName
+        }
+        val undercoverId = if (undercoverCandidates.isEmpty()) {
+            random.nextInt(names.size)
+        } else {
+            undercoverCandidates[random.nextInt(undercoverCandidates.size)]
+        }
         val players = names.mapIndexed { index, name ->
             val isUndercover = index == undercoverId
             Player(
@@ -48,8 +76,16 @@ class UndercoverGameEngine(
             players = players,
             pair = pair,
             activePlayerId = players.first().id,
-            finalOptions = finalOptions
+            finalOptions = finalOptions,
+            themeName = selectedPair.first
         )
+    }
+
+    fun concealPrivateScreen(state: GameState): GameState = when (state.phase) {
+        GamePhase.WORD_REVEAL -> state.copy(phase = GamePhase.WORD_HANDOFF)
+        GamePhase.VOTE -> state.copy(phase = GamePhase.VOTE_HANDOFF)
+        GamePhase.FINAL_GUESS -> state.copy(phase = GamePhase.FINAL_HANDOFF)
+        else -> state
     }
 
     fun revealWord(state: GameState): GameState {
@@ -212,6 +248,7 @@ class UndercoverGameEngine(
     companion object {
         const val MIN_PLAYERS = 3
         const val MAX_PLAYERS = 10
+        const val MAX_PLAYER_NAME_LENGTH = 24
         const val FINAL_OPTIONS_COUNT = 4
     }
 }

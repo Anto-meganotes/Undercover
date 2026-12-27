@@ -1,5 +1,6 @@
 package com.meganotes.undercover.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -32,16 +34,21 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.meganotes.undercover.data.WordRepository
 import com.meganotes.undercover.game.GamePhase
 import com.meganotes.undercover.game.GameState
@@ -53,6 +60,30 @@ import com.meganotes.undercover.game.UndercoverGameEngine
 @Composable
 fun UndercoverApp(viewModel: UndercoverViewModel) {
     val game = viewModel.gameState
+    var showQuitDialog by rememberSaveable { mutableStateOf(false) }
+
+    BackHandler(enabled = game != null) {
+        if (game?.phase == GamePhase.GAME_OVER) {
+            viewModel.editGame()
+        } else {
+            viewModel.onAppBackgrounded()
+            showQuitDialog = true
+        }
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, viewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                viewModel.onAppBackgrounded()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
     Surface(
         modifier = Modifier
             .fillMaxSize()
@@ -70,6 +101,31 @@ fun UndercoverApp(viewModel: UndercoverViewModel) {
                 state = game,
                 viewModel = viewModel,
                 modifier = Modifier.padding(16.dp)
+            )
+        }
+
+        if (showQuitDialog) {
+            AlertDialog(
+                onDismissRequest = { showQuitDialog = false },
+                title = { Text("Quitter la partie ?") },
+                text = {
+                    Text("La progression actuelle sera perdue. Les noms et les thèmes seront conservés.")
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            showQuitDialog = false
+                            viewModel.editGame()
+                        }
+                    ) {
+                        Text("Quitter")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showQuitDialog = false }) {
+                        Text("Continuer")
+                    }
+                }
             )
         }
     }
@@ -278,17 +334,18 @@ private fun GameScreen(
             title = "À toi, ${state.activePlayer.name}",
             description = "Passe l’appareil à ce joueur. Les autres ne doivent pas regarder l’écran.",
             buttonLabel = "Voir mon mot",
-            onContinue = viewModel::onRevealWord,
+            onContinue = { viewModel.onRevealWord(state) },
             modifier = modifier
         )
         GamePhase.WORD_REVEAL -> WordRevealScreen(
             player = state.activePlayer,
-            onWordHidden = viewModel::onWordHidden,
+            themeName = state.themeName,
+            onWordHidden = { viewModel.onWordHidden(state) },
             modifier = modifier
         )
         GamePhase.CLUE -> ClueScreen(
             state = state,
-            onClueSubmitted = viewModel::onClueSubmitted,
+            onClueSubmitted = { viewModel.onClueSubmitted(state) },
             modifier = modifier
         )
         GamePhase.VOTE_HANDOFF -> HandoffScreen(
@@ -296,17 +353,17 @@ private fun GameScreen(
             title = "Vote secret",
             description = "Passe l’appareil à ${state.activePlayer.name}. Chacun vote sans montrer son choix.",
             buttonLabel = "Choisir un suspect",
-            onContinue = viewModel::onVotingStarted,
+            onContinue = { viewModel.onVotingStarted(state) },
             modifier = modifier
         )
         GamePhase.VOTE -> VoteScreen(
             state = state,
-            onVote = viewModel::onVote,
+            onVote = { suspectId -> viewModel.onVote(state, suspectId) },
             modifier = modifier
         )
         GamePhase.ROUND_RESULT -> RoundResultScreen(
             state = state,
-            onNextRound = viewModel::onNextRound,
+            onNextRound = { viewModel.onNextRound(state) },
             modifier = modifier
         )
         GamePhase.FINAL_HANDOFF -> HandoffScreen(
@@ -314,17 +371,17 @@ private fun GameScreen(
             title = "L’Undercover a été éliminé !",
             description = "${state.activePlayer.name} a une dernière chance : retrouver le mot des civils pour gagner.",
             buttonLabel = "Voir les propositions",
-            onContinue = viewModel::onFinalGuessStarted,
+            onContinue = { viewModel.onFinalGuessStarted(state) },
             modifier = modifier
         )
         GamePhase.FINAL_GUESS -> FinalGuessScreen(
             state = state,
-            onFinalGuess = viewModel::onFinalGuess,
+            onFinalGuess = { guess -> viewModel.onFinalGuess(state, guess) },
             modifier = modifier
         )
         GamePhase.GAME_OVER -> GameOverScreen(
             state = state,
-            onRematch = viewModel::startGame,
+            onRematch = { viewModel.rematch(state) },
             onEditGame = viewModel::editGame,
             modifier = modifier
         )
@@ -364,6 +421,7 @@ private fun HandoffScreen(
 @Composable
 private fun WordRevealScreen(
     player: Player,
+    themeName: String,
     onWordHidden: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -372,6 +430,12 @@ private fun WordRevealScreen(
             text = player.name,
             style = MaterialTheme.typography.titleLarge,
             color = MaterialTheme.colorScheme.primary
+        )
+        Text(
+            text = "Thème : $themeName",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 4.dp)
         )
         Text(
             text = "Ton mot secret",
@@ -417,6 +481,11 @@ private fun ClueScreen(
             text = "MANCHE ${state.round}",
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.primary
+        )
+        Text(
+            text = "Thème : ${state.themeName}",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Text(
             text = state.activePlayer.name,
@@ -752,6 +821,7 @@ private fun CenteredGameContent(
     Column(
         modifier = modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(vertical = 16.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,

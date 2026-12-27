@@ -25,7 +25,7 @@ object WordRepository {
                 WordPair("Aigle", "Faucon"),
                 WordPair("Dauphin", "Requin"),
                 WordPair("Baleine", "Orque"),
-                WordPair("Pingouin", "Manchot"),
+                WordPair("Autruche", "Émeu"),
                 WordPair("Paon", "Perroquet"),
                 WordPair("Fourmi", "Abeille"),
                 WordPair("Papillon", "Mite"),
