@@ -172,6 +172,15 @@ private fun SetupScreen(
             )
         }
         item {
+            RolesCard(
+                undercoverCount = state.undercoverCount,
+                whiteCount = state.whiteCount,
+                playerCount = state.playerNames.size,
+                onUndercoverChange = viewModel::onUndercoverCountChange,
+                onWhiteChange = viewModel::onWhiteCountChange
+            )
+        }
+        item {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -285,6 +294,102 @@ private fun PlayersCard(
             }
             Text(
                 text = "De ${UndercoverGameEngine.MIN_PLAYERS} à ${UndercoverGameEngine.MAX_PLAYERS} joueurs sur le même appareil.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun RoleStepper(
+    emoji: String,
+    label: String,
+    description: String,
+    count: Int,
+    min: Int,
+    max: Int,
+    onChange: (Int) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(text = emoji, fontSize = 28.sp)
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 12.dp)
+        ) {
+            Text(text = label, style = MaterialTheme.typography.titleMedium)
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        FilledTonalIconButton(
+            onClick = { onChange(count - 1) },
+            enabled = count > min
+        ) {
+            Text("−", fontSize = 22.sp)
+        }
+        Text(
+            text = count.toString(),
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.padding(horizontal = 12.dp)
+        )
+        FilledTonalIconButton(
+            onClick = { onChange(count + 1) },
+            enabled = count < max
+        ) {
+            Text("+", fontSize = 22.sp)
+        }
+    }
+}
+
+@Composable
+private fun RolesCard(
+    undercoverCount: Int,
+    whiteCount: Int,
+    playerCount: Int,
+    onUndercoverChange: (Int) -> Unit,
+    onWhiteChange: (Int) -> Unit
+) {
+    val maxSpecial = (playerCount - 1).coerceAtLeast(1)
+    val maxWhite = minOf(
+        UndercoverGameEngine.MAX_WHITE_COUNT,
+        (maxSpecial - undercoverCount).coerceAtLeast(0)
+    )
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Text(
+                text = "Rôles",
+                style = MaterialTheme.typography.titleLarge
+            )
+            RoleStepper(
+                emoji = "🕵️",
+                label = "Undercover",
+                description = "Reçoit un mot proche du mot des civils.",
+                count = undercoverCount,
+                min = 1,
+                max = maxSpecial,
+                onChange = onUndercoverChange
+            )
+            RoleStepper(
+                emoji = "🤍",
+                label = "Mister White",
+                description = "N’a aucun mot. Gagne en étant éliminé.",
+                count = whiteCount,
+                min = 0,
+                max = maxWhite,
+                onChange = onWhiteChange
+            )
+            Text(
+                text = "${playerCount - undercoverCount - whiteCount} civils • au moins 1 civil requis",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -460,7 +565,11 @@ private fun WordRevealScreen(
             )
         }
         Text(
-            text = "Mémorise ce mot sans le montrer. Tu devras donner un indice sans jamais le prononcer.",
+            text = if (player.isWhite) {
+                "Tu es le Mister White : tu n’as aucun mot. Trouve ta place parmi les civils sans le prononcer."
+            } else {
+                "Mémorise ce mot sans le montrer. Tu devras donner un indice sans jamais le prononcer."
+            },
             style = MaterialTheme.typography.bodyLarge,
             textAlign = TextAlign.Center,
             modifier = Modifier.padding(vertical = 20.dp)
@@ -529,7 +638,7 @@ private fun VoteScreen(
             color = MaterialTheme.colorScheme.primary
         )
         Text(
-            text = "${state.activePlayer.name}, qui est l’Undercover ?",
+            text = "${state.activePlayer.name}, qui est l’infiltré ?",
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center
@@ -601,7 +710,12 @@ private fun RoundResultScreen(
             text = if (state.voteTie) {
                 "Les votes sont à égalité. Personne ne quitte la partie."
             } else {
-                "C’était un civil. L’Undercover est toujours parmi vous !"
+                val role = when {
+                    eliminatedPlayer?.isWhite == true -> "C’était le Mister White."
+                    eliminatedPlayer?.isUndercover == true -> "C’était un Undercover !"
+                    else -> "C’était un civil. Les infiltrés sont toujours parmi vous !"
+                }
+                role
             },
             style = MaterialTheme.typography.bodyLarge,
             textAlign = TextAlign.Center,
@@ -664,10 +778,22 @@ private fun GameOverScreen(
     modifier: Modifier = Modifier
 ) {
     val undercoverWins = state.winner == Winner.UNDERCOVER
+    val whiteWins = state.winner == Winner.WHITE
     ScrollingGameContent(modifier = modifier) {
-        Text(text = if (undercoverWins) "🕵️" else "😇", fontSize = 56.sp)
         Text(
-            text = if (undercoverWins) "L’Undercover gagne !" else "Les civils gagnent !",
+            text = when (state.winner) {
+                Winner.WHITE -> "🤍"
+                Winner.UNDERCOVER -> "🕵️"
+                else -> "😇"
+            },
+            fontSize = 56.sp
+        )
+        Text(
+            text = when (state.winner) {
+                Winner.WHITE -> "Mister White gagne !"
+                Winner.UNDERCOVER -> "Les Undercovers gagnent !"
+                else -> "Les civils gagnent !"
+            },
             style = MaterialTheme.typography.headlineMedium,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.primary,
@@ -675,10 +801,11 @@ private fun GameOverScreen(
         )
         Text(
             text = when {
+                whiteWins -> "Le Mister White a été éliminé : il remporte la partie."
                 state.finalGuess != null && undercoverWins -> "L’Undercover a trouvé le mot des civils."
                 state.finalGuess != null -> "L’Undercover a choisi le mauvais mot."
                 undercoverWins -> "Les civils ne sont plus assez nombreux."
-                else -> "L’Undercover a été démasqué."
+                else -> "Tous les infiltrés ont été démasqués."
             },
             style = MaterialTheme.typography.bodyLarge,
             textAlign = TextAlign.Center
@@ -744,7 +871,11 @@ private fun GameOverScreen(
                         )
                         Column(horizontalAlignment = Alignment.End) {
                             Text(
-                                text = if (player.isUndercover) "🕵️ Undercover" else "😇 Civil",
+                                text = when {
+                                    player.isWhite -> "🤍 Mister White"
+                                    player.isUndercover -> "🕵️ Undercover"
+                                    else -> "😇 Civil"
+                                },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = if (player.isUndercover) {
                                     MaterialTheme.colorScheme.primary

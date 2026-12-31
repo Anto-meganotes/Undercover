@@ -2,25 +2,48 @@ package com.meganotes.undercover.game
 
 import java.io.Serializable
 
+/**
+ * Version du schéma de sérialisation des états sauvegardés.
+ * À incrémenter à chaque évolution incompatible : les flux écrits avec une
+ * autre version sont rejetés à la désérialisation (InvalidClassException,
+ * qui remonte au ViewModel directement ou enveloppé dans une
+ * BadParcelableException sur Android) puis invalidés au lieu d'être lus
+ * silencieusement.
+ */
+internal const val STATE_SERIAL_VERSION: Long = 2L
+
 data class WordPair(
     val civilian: String,
     val undercover: String
-) : Serializable
+) : Serializable {
+    companion object {
+        private const val serialVersionUID: Long = STATE_SERIAL_VERSION
+    }
+}
 
 data class WordTheme(
     val id: String,
     val name: String,
     val emoji: String,
     val pairs: List<WordPair>
-) : Serializable
+) : Serializable {
+    companion object {
+        private const val serialVersionUID: Long = STATE_SERIAL_VERSION
+    }
+}
 
 data class Player(
     val id: Int,
     val name: String,
     val word: String,
     val isUndercover: Boolean,
+    val isWhite: Boolean = false,
     val eliminated: Boolean = false
-) : Serializable
+) : Serializable {
+    companion object {
+        private const val serialVersionUID: Long = STATE_SERIAL_VERSION
+    }
+}
 
 enum class GamePhase {
     WORD_HANDOFF,
@@ -36,7 +59,8 @@ enum class GamePhase {
 
 enum class Winner {
     CIVILIANS,
-    UNDERCOVER
+    UNDERCOVER,
+    WHITE
 }
 
 data class GameState(
@@ -60,4 +84,8 @@ data class GameState(
         get() = players.filterNot { it.eliminated }
 
     fun playerById(id: Int): Player = players.first { it.id == id }
+
+    companion object {
+        private const val serialVersionUID: Long = STATE_SERIAL_VERSION
+    }
 }
