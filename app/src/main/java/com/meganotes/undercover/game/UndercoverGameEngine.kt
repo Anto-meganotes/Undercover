@@ -64,11 +64,13 @@ class UndercoverGameEngine(
             .shuffled(random)
             .take(FINAL_OPTIONS_COUNT - 1)
         val finalOptions = (listOf(pair.civilian) + distractors).shuffled(random)
-        val previousUndercoverName = previousState?.players
-            ?.singleOrNull { it.isUndercover }
-            ?.name
+        val previousUndercoverNames = previousState?.players
+            ?.filter { it.isUndercover }
+            ?.map { it.name }
+            ?.toSet()
+            .orEmpty()
         val undercoverCandidates = names.indices.filter { index ->
-            previousUndercoverName == null || names[index] != previousUndercoverName
+            names[index] !in previousUndercoverNames
         }
         val shuffledIndices = names.indices.shuffled(random)
         val undercoverIds = mutableSetOf<Int>()

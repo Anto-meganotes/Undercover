@@ -255,6 +255,54 @@ class UndercoverGameEngineTest {
     }
 
     @Test
+    fun rematchExcludesAllPreviousUndercovers() {
+        val gameEngine = engine()
+        val firstState = gameEngine.start(
+            names.take(6),
+            themes,
+            undercoverCount = 2
+        )
+        val firstUndercoverNames = firstState.players
+            .filter { it.isUndercover }
+            .map { it.name }
+            .toSet()
+        assertEquals(2, firstUndercoverNames.size)
+
+        val secondState = gameEngine.start(
+            names.take(6),
+            themes,
+            firstState,
+            undercoverCount = 2
+        )
+        val secondUndercoverNames = secondState.players
+            .filter { it.isUndercover }
+            .map { it.name }
+            .toSet()
+
+        assertEquals(2, secondUndercoverNames.size)
+        assertTrue(secondUndercoverNames.intersect(firstUndercoverNames).isEmpty())
+    }
+
+    @Test
+    fun rematchFallsBackWhenPreviousUndercoversLeaveTooFewCandidates() {
+        val gameEngine = engine()
+        val firstState = gameEngine.start(
+            names.take(3),
+            themes,
+            undercoverCount = 2
+        )
+
+        val secondState = gameEngine.start(
+            names.take(3),
+            themes,
+            firstState,
+            undercoverCount = 2
+        )
+
+        assertEquals(2, secondState.players.count { it.isUndercover })
+    }
+
+    @Test
     fun startAssignsConfiguredUndercoverAndWhiteCounts() {
         val state = engine().start(
             names.take(6),
