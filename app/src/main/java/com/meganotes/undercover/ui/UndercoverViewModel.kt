@@ -7,6 +7,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import com.meganotes.undercover.data.WordRepository
 import com.meganotes.undercover.game.GameState
+import com.meganotes.undercover.game.STATE_SERIAL_VERSION
 import com.meganotes.undercover.game.UndercoverGameEngine
 import java.io.Serializable
 
@@ -16,7 +17,11 @@ data class SetupUiState(
     val undercoverCount: Int = UndercoverGameEngine.DEFAULT_UNDERCOVER_COUNT,
     val whiteCount: Int = UndercoverGameEngine.DEFAULT_WHITE_COUNT,
     val errorMessage: String? = null
-) : Serializable
+) : Serializable {
+    companion object {
+        private const val serialVersionUID: Long = STATE_SERIAL_VERSION
+    }
+}
 
 class UndercoverViewModel(
     private val savedStateHandle: SavedStateHandle
@@ -30,14 +35,10 @@ class UndercoverViewModel(
         this.engine = engine
     }
 
-    var setupUiState: SetupUiState by mutableStateOf(
-        savedStateHandle.get<SetupUiState>(SETUP_STATE_KEY)?.withClampedRoles() ?: SetupUiState()
-    )
+    var setupUiState: SetupUiState by mutableStateOf(restoreSetupState())
         private set
 
-    var gameState: GameState? by mutableStateOf(
-        savedStateHandle.get<GameState>(GAME_STATE_KEY)
-    )
+    var gameState: GameState? by mutableStateOf(restoreGameState())
         private set
 
     fun onPlayerNameChange(index: Int, name: String) {
@@ -204,6 +205,46 @@ class UndercoverViewModel(
 
     private fun maxSpecialRoles(playerCount: Int): Int =
         (playerCount - 1).coerceAtLeast(1)
+
+    /**
+     * Restaure l'état de configuration, ou l'invalide explicitement s'il est
+     * illisible (typiquement une sauvegarde v1.1 au schéma incompatible) : dans
+     * ce cas la clé est supprimée et l'état par défaut est utilisé au lieu de
+     * faire planter l'app. L'échec de désérialisation peut remonter directement
+     * (InvalidClassException) ou enveloppé (BadParcelableException sur Android,
+     * une RuntimeException) : d'où un catch large sur Exception.
+     */
+    private fun restoreSetupState(): SetupUiState =
+        try {
+            val saved = savedStateHandle.get<SetupUiState>(SETUP_STATE_KEY)
+            if (saved == null) {
+                SetupUiState()
+            } else {
+                val clamped = saved.withClampedRoles()
+                if (clamped !== saved) {
+                    // Réécrit l'état borné pour garder la sauvegarde synchronisée.
+                    savedStateHandle[SETUP_STATE_KEY] = clamped
+                }
+                clamped
+            }
+        } catch (error: Exception) {
+            savedStateHandle.remove<Any?>(SETUP_STATE_KEY)
+            SetupUiState()
+        }
+
+    /**
+     * Restaure la partie en cours, ou l'invalide explicitement si la sauvegarde
+     * est illisible (schéma v1.1 incompatible, échec de désérialisation direct
+     * ou enveloppé dans une BadParcelableException sur Android) : la clé est
+     * supprimée et l'écran de configuration est affiché au lieu de planter.
+     */
+    private fun restoreGameState(): GameState? =
+        try {
+            savedStateHandle.get<GameState>(GAME_STATE_KEY)
+        } catch (error: Exception) {
+            savedStateHandle.remove<Any?>(GAME_STATE_KEY)
+            null
+        }
 
     private fun SetupUiState.withClampedRoles(): SetupUiState {
         val maxRoles = maxSpecialRoles(playerNames.size)

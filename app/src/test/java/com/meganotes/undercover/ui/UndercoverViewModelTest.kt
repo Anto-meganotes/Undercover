@@ -7,6 +7,7 @@ import com.meganotes.undercover.game.UndercoverGameEngine
 import kotlin.random.Random
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Before
@@ -142,6 +143,127 @@ class UndercoverViewModelTest {
 
         assertEquals(1, restored.setupUiState.whiteCount)
         assertEquals(1, restored.setupUiState.undercoverCount)
+    }
+
+    @Test
+    fun undercoverCountIsCappedByPlayerCount() {
+        // 4 joueurs : au plus 3 rôles spéciaux (au moins 1 civil requis).
+        viewModel.onUndercoverCountChange(5)
+
+        assertEquals(3, viewModel.setupUiState.undercoverCount)
+    }
+
+    @Test
+    fun undercoverCountIsFlooredAtOne() {
+        viewModel.onUndercoverCountChange(0)
+
+        assertEquals(1, viewModel.setupUiState.undercoverCount)
+    }
+
+    @Test
+    fun restoredSetupStateClampsExcessUndercovers() {
+        savedStateHandle[UndercoverViewModel.SETUP_STATE_KEY] = SetupUiState(
+            playerNames = List(3) { "Joueur ${it + 1}" },
+            undercoverCount = 5,
+            whiteCount = 1
+        )
+
+        val restored = UndercoverViewModel(
+            savedStateHandle,
+            UndercoverGameEngine(Random(1))
+        )
+
+        // 3 joueurs : 2 rôles spéciaux maximum, le White passe à 0 faute de place.
+        assertEquals(2, restored.setupUiState.undercoverCount)
+        assertEquals(0, restored.setupUiState.whiteCount)
+        // L'état borné est réécrit dans la sauvegarde pour rester synchronisé.
+        assertEquals(
+            restored.setupUiState,
+            savedStateHandle.get<SetupUiState>(UndercoverViewModel.SETUP_STATE_KEY)
+        )
+    }
+
+    @Test
+    fun unreadableSetupStateIsInvalidated() {
+        // Simule une sauvegarde v1.1 illisible : la désérialisation échoue à la
+        // lecture (BadParcelableException sur Android, ClassCastException ici).
+        savedStateHandle[UndercoverViewModel.SETUP_STATE_KEY] = "état v1.1 illisible"
+
+        val restored = UndercoverViewModel(
+            savedStateHandle,
+            UndercoverGameEngine(Random(1))
+        )
+
+        assertEquals(SetupUiState(), restored.setupUiState)
+        assertNull(savedStateHandle.get<Any?>(UndercoverViewModel.SETUP_STATE_KEY))
+    }
+
+    @Test
+    fun unreadableGameStateIsInvalidated() {
+        savedStateHandle[UndercoverViewModel.GAME_STATE_KEY] = "état v1.1 illisible"
+
+        val restored = UndercoverViewModel(
+            savedStateHandle,
+            UndercoverGameEngine(Random(1))
+        )
+
+        assertNull(restored.gameState)
+        assertNull(savedStateHandle.get<Any?>(UndercoverViewModel.GAME_STATE_KEY))
+    }
+
+    @Test
+    fun unreadableSetupStateDoesNotInvalidateSavedGame() {
+        viewModel.startGame()
+        val expectedGame = viewModel.gameState
+        savedStateHandle[UndercoverViewModel.SETUP_STATE_KEY] = "état v1.1 illisible"
+
+        val restored = UndercoverViewModel(
+            savedStateHandle,
+            UndercoverGameEngine(Random(1))
+        )
+
+        assertEquals(SetupUiState(), restored.setupUiState)
+        assertEquals(expectedGame, restored.gameState)
+        assertEquals(
+            expectedGame,
+            savedStateHandle.get<GameState>(UndercoverViewModel.GAME_STATE_KEY)
+        )
+    }
+
+    @Test
+    fun unreadableGameStateDoesNotInvalidateSavedSetup() {
+        viewModel.onPlayerNameChange(0, "Alice")
+        val expectedSetup = viewModel.setupUiState
+        savedStateHandle[UndercoverViewModel.GAME_STATE_KEY] = "état v1.1 illisible"
+
+        val restored = UndercoverViewModel(
+            savedStateHandle,
+            UndercoverGameEngine(Random(1))
+        )
+
+        assertNull(restored.gameState)
+        assertEquals(expectedSetup, restored.setupUiState)
+        assertEquals(
+            expectedSetup,
+            savedStateHandle.get<SetupUiState>(UndercoverViewModel.SETUP_STATE_KEY)
+        )
+    }
+
+    @Test
+    fun gameCanStartAfterUnreadableStateIsInvalidated() {
+        savedStateHandle[UndercoverViewModel.GAME_STATE_KEY] = "état v1.1 illisible"
+        val restored = UndercoverViewModel(
+            savedStateHandle,
+            UndercoverGameEngine(Random(1))
+        )
+
+        restored.startGame()
+
+        assertNotNull(restored.gameState)
+        assertEquals(
+            restored.gameState,
+            savedStateHandle.get<GameState>(UndercoverViewModel.GAME_STATE_KEY)
+        )
     }
 
     @Test

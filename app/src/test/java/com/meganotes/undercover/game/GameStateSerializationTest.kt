@@ -4,11 +4,14 @@ import com.meganotes.undercover.data.WordRepository
 import com.meganotes.undercover.ui.SetupUiState
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.InvalidClassException
 import java.io.ObjectInputStream
 import java.io.ObjectOutputStream
+import java.io.ObjectStreamClass
 import kotlin.random.Random
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 class GameStateSerializationTest {
@@ -41,6 +44,71 @@ class GameStateSerializationTest {
         assertEquals(SetupUiState(), roundTrip(SetupUiState()))
     }
 
+    @Test
+    fun configuredSetupStateCanBeSerialized() {
+        val setup = SetupUiState(
+            playerNames = listOf("Alice", "Bruno", "Chloé", "David"),
+            undercoverCount = 2,
+            whiteCount = 1
+        )
+
+        assertEquals(setup, roundTrip(setup))
+    }
+
+    @Test
+    fun gameStateWithWhiteAndMultipleUndercoversCanBeSerialized() {
+        val state = UndercoverGameEngine(Random(7)).start(
+            listOf("Alice", "Bruno", "Chloé", "David", "Emma", "Lucas"),
+            WordRepository.themes,
+            undercoverCount = 2,
+            whiteCount = 1
+        )
+        assertEquals(2, state.players.count { it.isUndercover })
+        assertEquals(1, state.players.count { it.isWhite })
+
+        assertEquals(state, roundTrip(state))
+    }
+
+    @Test
+    fun serialVersionUIDsArePinnedToStateSchemaVersion() {
+        val classes = listOf(
+            WordPair::class.java,
+            WordTheme::class.java,
+            Player::class.java,
+            GameState::class.java,
+            SetupUiState::class.java
+        )
+
+        classes.forEach { clazz ->
+            val actual = ObjectStreamClass.lookup(clazz).serialVersionUID
+            assertTrue(
+                "serialVersionUID de ${clazz.simpleName} : attendu $STATE_SERIAL_VERSION, trouvé $actual",
+                actual == STATE_SERIAL_VERSION
+            )
+        }
+    }
+
+    @Test
+    fun streamWithLegacySchemaVersionIsRejected() {
+        val bytes = serialize(SetupUiState())
+        val className = SetupUiState::class.java.name.toByteArray(Charsets.UTF_8)
+        val nameOffset = bytes.indexOf(className)
+        assertTrue("Descripteur de classe introuvable dans le flux", nameOffset >= 0)
+        // Dans le descripteur de classe, le serialVersionUID occupe les 8 octets
+        // qui suivent le nom : on le corrompt pour simuler un flux écrit en v1.1.
+        // Pour ce flux, le nom de classe n'apparaît que dans son descripteur,
+        // donc la recherche par indexOf est sans ambiguïté.
+        val suidOffset = nameOffset + className.size
+        bytes[suidOffset] = (bytes[suidOffset].toInt() + 1).toByte()
+
+        try {
+            deserialize(bytes)
+            fail("Un flux au schéma incompatible doit être rejeté (InvalidClassException)")
+        } catch (expected: InvalidClassException) {
+            // Attendu : le ViewModel invalide alors la sauvegarde illisible.
+        }
+    }
+
     private fun advanceToVote(
         engine: UndercoverGameEngine,
         initialState: GameState
@@ -58,13 +126,28 @@ class GameStateSerializationTest {
         return state
     }
 
-    private fun roundTrip(value: Any): Any {
+    private fun roundTrip(value: Any): Any = deserialize(serialize(value))
+
+    private fun serialize(value: Any): ByteArray {
         val output = ByteArrayOutputStream()
         ObjectOutputStream(output).use { stream ->
             stream.writeObject(value)
         }
-        return ObjectInputStream(ByteArrayInputStream(output.toByteArray())).use { stream ->
+        return output.toByteArray()
+    }
+
+    private fun deserialize(bytes: ByteArray): Any =
+        ObjectInputStream(ByteArrayInputStream(bytes)).use { stream ->
             stream.readObject()
         }
+
+    private fun ByteArray.indexOf(pattern: ByteArray): Int {
+        outer@ for (i in 0..size - pattern.size) {
+            for (j in pattern.indices) {
+                if (this[i + j] != pattern[j]) continue@outer
+            }
+            return i
+        }
+        return -1
     }
 }
