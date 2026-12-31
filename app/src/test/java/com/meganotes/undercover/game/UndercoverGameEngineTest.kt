@@ -11,7 +11,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class UndercoverGameEngineTest {
-    private val names = listOf("Alice", "Bruno", "Chloé", "David", "Emma")
+    private val names = listOf("Alice", "Bruno", "Chloé", "David", "Emma", "Lucas")
     private val themes = WordRepository.themes
 
     @Test
@@ -104,7 +104,7 @@ class UndercoverGameEngineTest {
     @Test
     fun civilianEliminationContinuesWhenCiviliansRemainMajority() {
         val gameEngine = engine()
-        val voteState = reachVote(gameEngine, gameEngine.start(names, listOf(themes.first())))
+        val voteState = reachVote(gameEngine, gameEngine.start(names.take(5), listOf(themes.first())))
         val target = voteState.players.first { !it.isUndercover }
 
         val result = castVotes(gameEngine, voteState) { currentState, voter ->
@@ -252,6 +252,103 @@ class UndercoverGameEngineTest {
             firstState.players.single { it.isUndercover }.name,
             secondState.players.single { it.isUndercover }.name
         )
+    }
+
+    @Test
+    fun startAssignsConfiguredUndercoverAndWhiteCounts() {
+        val state = engine().start(
+            names.take(6),
+            listOf(themes.first()),
+            undercoverCount = 2,
+            whiteCount = 1
+        )
+
+        assertEquals(2, state.players.count { it.isUndercover })
+        assertEquals(1, state.players.count { it.isWhite })
+        assertEquals(3, state.players.count { !it.isUndercover && !it.isWhite })
+        val white = state.players.single { it.isWhite }
+        assertEquals(UndercoverGameEngine.WHITE_WORD, white.word)
+        state.players.filter { !it.isWhite }.forEach { player ->
+            val expectedWord = if (player.isUndercover) {
+                state.pair.undercover
+            } else {
+                state.pair.civilian
+            }
+            assertEquals(expectedWord, player.word)
+        }
+    }
+
+    @Test
+    fun startRejectsInvalidRoleCounts() {
+        val gameEngine = engine()
+
+        assertThrows(IllegalArgumentException::class.java) {
+            gameEngine.start(names.take(4), listOf(themes.first()), undercoverCount = 0)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            gameEngine.start(names.take(4), listOf(themes.first()), whiteCount = -1)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            gameEngine.start(names.take(4), listOf(themes.first()), undercoverCount = 3, whiteCount = 1)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            gameEngine.start(names.take(3), listOf(themes.first()), undercoverCount = 2, whiteCount = 1)
+        }
+    }
+
+    @Test
+    fun whiteWinsWhenEliminated() {
+        val gameEngine = engine()
+        val voteState = reachVote(
+            gameEngine,
+            gameEngine.start(names.take(5), listOf(themes.first()), whiteCount = 1)
+        )
+        val white = voteState.players.single { it.isWhite }
+
+        val result = castVotes(gameEngine, voteState) { currentState, voter ->
+            if (voter.id == white.id) {
+                currentState.activePlayers.first { it.id != voter.id }
+            } else {
+                white
+            }
+        }
+
+        assertEquals(GamePhase.GAME_OVER, result.phase)
+        assertEquals(Winner.WHITE, result.winner)
+        assertTrue(result.playerById(white.id).eliminated)
+    }
+
+    @Test
+    fun multipleUndercoversTriggerFinalGuessOnlyWhenAllAreEliminated() {
+        val gameEngine = engine()
+        val voteState = reachVote(
+            gameEngine,
+            gameEngine.start(names.take(6), listOf(themes.first()), undercoverCount = 2)
+        )
+        val undercovers = voteState.players.filter { it.isUndercover }
+
+        val firstResult = castVotes(gameEngine, voteState) { currentState, voter ->
+            if (voter.id == undercovers.first().id) {
+                currentState.activePlayers.first { it.id != voter.id }
+            } else {
+                undercovers.first()
+            }
+        }
+
+        assertEquals(GamePhase.ROUND_RESULT, firstResult.phase)
+        assertTrue(firstResult.playerById(undercovers.first().id).eliminated)
+
+        val secondVote = reachVote(gameEngine, gameEngine.nextRound(firstResult))
+        val secondResult = castVotes(gameEngine, secondVote) { currentState, voter ->
+            if (voter.id == undercovers.last().id) {
+                currentState.activePlayers.first { it.id != voter.id }
+            } else {
+                undercovers.last()
+            }
+        }
+
+        assertEquals(GamePhase.FINAL_HANDOFF, secondResult.phase)
+        assertEquals(undercovers.last().id, secondResult.eliminatedPlayerId)
     }
 
     private fun reachFinalGuess(

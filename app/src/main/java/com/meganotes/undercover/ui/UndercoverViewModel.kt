@@ -13,6 +13,8 @@ import java.io.Serializable
 data class SetupUiState(
     val playerNames: List<String> = List(4) { "Joueur ${it + 1}" },
     val selectedThemeIds: Set<String> = WordRepository.themes.map { it.id }.toSet(),
+    val undercoverCount: Int = UndercoverGameEngine.DEFAULT_UNDERCOVER_COUNT,
+    val whiteCount: Int = UndercoverGameEngine.DEFAULT_WHITE_COUNT,
     val errorMessage: String? = null
 ) : Serializable
 
@@ -72,10 +74,28 @@ class UndercoverViewModel(
                 current.copy(
                     playerNames = current.playerNames.dropLast(1),
                     errorMessage = null
-                )
+                ).withClampedRoles()
             } else {
                 current
             }
+        }
+    }
+
+    fun onUndercoverCountChange(count: Int) {
+        updateSetup { current ->
+            current.copy(
+                undercoverCount = count.coerceIn(1, maxSpecialRoles(current.playerNames.size)),
+                errorMessage = null
+            ).withClampedRoles()
+        }
+    }
+
+    fun onWhiteCountChange(count: Int) {
+        updateSetup { current ->
+            current.copy(
+                whiteCount = count.coerceIn(0, maxSpecialRoles(current.playerNames.size) - current.undercoverCount),
+                errorMessage = null
+            )
         }
     }
 
@@ -158,7 +178,13 @@ class UndercoverViewModel(
         val names = setupUiState.playerNames.map { it.trim() }
         val themes = WordRepository.themes.filter { it.id in setupUiState.selectedThemeIds }
         try {
-            val newGame = engine.start(names, themes, previousState)
+            val newGame = engine.start(
+                names,
+                themes,
+                previousState,
+                undercoverCount = setupUiState.undercoverCount,
+                whiteCount = setupUiState.whiteCount
+            )
             gameState = newGame
             savedStateHandle[GAME_STATE_KEY] = newGame
             updateSetup { current ->
@@ -169,6 +195,20 @@ class UndercoverViewModel(
             }
         } catch (error: IllegalArgumentException) {
             updateSetup { current -> current.copy(errorMessage = error.message) }
+        }
+    }
+
+    private fun maxSpecialRoles(playerCount: Int): Int =
+        (playerCount - 1).coerceAtLeast(1)
+
+    private fun SetupUiState.withClampedRoles(): SetupUiState {
+        val maxRoles = maxSpecialRoles(playerNames.size)
+        val clampedUndercover = undercoverCount.coerceIn(1, maxRoles)
+        val clampedWhite = whiteCount.coerceIn(0, maxRoles - clampedUndercover)
+        return if (clampedUndercover == undercoverCount && clampedWhite == whiteCount) {
+            this
+        } else {
+            copy(undercoverCount = clampedUndercover, whiteCount = clampedWhite)
         }
     }
 

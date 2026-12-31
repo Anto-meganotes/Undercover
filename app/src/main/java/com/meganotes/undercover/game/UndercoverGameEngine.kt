@@ -8,7 +8,9 @@ class UndercoverGameEngine(
     fun start(
         playerNames: List<String>,
         themes: List<WordTheme>,
-        previousState: GameState? = null
+        previousState: GameState? = null,
+        undercoverCount: Int = DEFAULT_UNDERCOVER_COUNT,
+        whiteCount: Int = DEFAULT_WHITE_COUNT
     ): GameState {
         val names = playerNames.map { it.trim() }
         require(names.size in MIN_PLAYERS..MAX_PLAYERS) {
@@ -25,6 +27,15 @@ class UndercoverGameEngine(
         }
         require(themes.isNotEmpty()) {
             "Sélectionne au moins un thème."
+        }
+        require(undercoverCount >= 1) {
+            "Il faut au moins un Undercover."
+        }
+        require(whiteCount >= 0) {
+            "Le nombre de Mister White ne peut pas être négatif."
+        }
+        require(undercoverCount + whiteCount < names.size) {
+            "Il doit rester au moins un civil (${names.size} joueurs, ${undercoverCount + whiteCount} rôles spéciaux)."
         }
 
         val pairs = themes.flatMap { it.pairs }
@@ -56,18 +67,35 @@ class UndercoverGameEngine(
         val undercoverCandidates = names.indices.filter { index ->
             previousUndercoverName == null || names[index] != previousUndercoverName
         }
-        val undercoverId = if (undercoverCandidates.isEmpty()) {
-            random.nextInt(names.size)
-        } else {
-            undercoverCandidates[random.nextInt(undercoverCandidates.size)]
+        val shuffledIndices = names.indices.shuffled(random)
+        val undercoverIds = mutableSetOf<Int>()
+        for (index in shuffledIndices) {
+            if (undercoverIds.size >= undercoverCount) break
+            if (index in undercoverCandidates) {
+                undercoverIds += index
+            }
         }
+        if (undercoverIds.size < undercoverCount) {
+            for (index in shuffledIndices) {
+                if (undercoverIds.size >= undercoverCount) break
+                undercoverIds += index
+            }
+        }
+        val remainingIndices = shuffledIndices.filterNot { it in undercoverIds }
+        val whiteIds = remainingIndices.take(whiteCount).toSet()
         val players = names.mapIndexed { index, name ->
-            val isUndercover = index == undercoverId
+            val isUndercover = index in undercoverIds
+            val isWhite = index in whiteIds
             Player(
                 id = index,
                 name = name,
-                word = if (isUndercover) pair.undercover else pair.civilian,
-                isUndercover = isUndercover
+                word = when {
+                    isUndercover -> pair.undercover
+                    isWhite -> WHITE_WORD
+                    else -> pair.civilian
+                },
+                isUndercover = isUndercover,
+                isWhite = isWhite
             )
         }
 
@@ -203,7 +231,19 @@ class UndercoverGameEngine(
         }
         val eliminatedPlayer = players.first { it.id == eliminatedId }
 
-        if (eliminatedPlayer.isUndercover) {
+        if (eliminatedPlayer.isWhite) {
+            return state.copy(
+                phase = GamePhase.GAME_OVER,
+                players = players,
+                activePlayerId = eliminatedId,
+                eliminatedPlayerId = eliminatedId,
+                voteTie = false,
+                winner = Winner.WHITE
+            )
+        }
+
+        val remainingUndercover = players.count { !it.eliminated && it.isUndercover }
+        if (eliminatedPlayer.isUndercover && remainingUndercover == 0) {
             return state.copy(
                 phase = GamePhase.FINAL_HANDOFF,
                 players = players,
@@ -213,8 +253,7 @@ class UndercoverGameEngine(
             )
         }
 
-        val remainingCivilians = players.count { !it.eliminated && !it.isUndercover }
-        val remainingUndercover = players.count { !it.eliminated && it.isUndercover }
+        val remainingCivilians = players.count { !it.eliminated && !it.isUndercover && !it.isWhite }
         val result = state.copy(
             players = players,
             activePlayerId = firstActivePlayerId(players),
@@ -250,5 +289,8 @@ class UndercoverGameEngine(
         const val MAX_PLAYERS = 10
         const val MAX_PLAYER_NAME_LENGTH = 24
         const val FINAL_OPTIONS_COUNT = 4
+        const val DEFAULT_UNDERCOVER_COUNT = 1
+        const val DEFAULT_WHITE_COUNT = 0
+        const val WHITE_WORD = "???"
     }
 }

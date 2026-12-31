@@ -19,6 +19,7 @@ data class Player(
     val name: String,
     val word: String,
     val isUndercover: Boolean,
+    val isWhite: Boolean = false,
     val eliminated: Boolean = false
 ) : Serializable
 
@@ -36,7 +37,8 @@ enum class GamePhase {
 
 enum class Winner {
     CIVILIANS,
-    UNDERCOVER
+    UNDERCOVER,
+    WHITE
 }
 
 data class GameState(
