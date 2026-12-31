@@ -357,6 +357,10 @@ private fun RolesCard(
     onWhiteChange: (Int) -> Unit
 ) {
     val maxSpecial = (playerCount - 1).coerceAtLeast(1)
+    val maxWhite = minOf(
+        UndercoverGameEngine.MAX_WHITE_COUNT,
+        (maxSpecial - undercoverCount).coerceAtLeast(0)
+    )
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -381,7 +385,7 @@ private fun RolesCard(
                 description = "N’a aucun mot. Gagne en étant éliminé.",
                 count = whiteCount,
                 min = 0,
-                max = maxSpecial - undercoverCount,
+                max = maxWhite,
                 onChange = onWhiteChange
             )
             Text(

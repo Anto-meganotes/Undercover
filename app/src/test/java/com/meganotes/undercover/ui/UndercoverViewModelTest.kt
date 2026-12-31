@@ -102,6 +102,49 @@ class UndercoverViewModelTest {
     }
 
     @Test
+    fun whiteCountIsCappedAtOne() {
+        viewModel.onWhiteCountChange(5)
+
+        assertEquals(1, viewModel.setupUiState.whiteCount)
+    }
+
+    @Test
+    fun whiteCountRespectsSlotsLeftByUndercovers() {
+        viewModel.onUndercoverCountChange(3)
+        viewModel.onWhiteCountChange(1)
+
+        assertEquals(3, viewModel.setupUiState.undercoverCount)
+        assertEquals(0, viewModel.setupUiState.whiteCount)
+    }
+
+    @Test
+    fun removingPlayerClampsRoleCounts() {
+        viewModel.onUndercoverCountChange(3)
+        assertEquals(3, viewModel.setupUiState.undercoverCount)
+
+        viewModel.removePlayer()
+
+        assertEquals(3, viewModel.setupUiState.playerNames.size)
+        assertEquals(2, viewModel.setupUiState.undercoverCount)
+    }
+
+    @Test
+    fun restoredSetupStateIsClampedToValidRoles() {
+        savedStateHandle[UndercoverViewModel.SETUP_STATE_KEY] = SetupUiState(
+            playerNames = List(6) { "Joueur ${it + 1}" },
+            whiteCount = 3
+        )
+
+        val restored = UndercoverViewModel(
+            savedStateHandle,
+            UndercoverGameEngine(Random(1))
+        )
+
+        assertEquals(1, restored.setupUiState.whiteCount)
+        assertEquals(1, restored.setupUiState.undercoverCount)
+    }
+
+    @Test
     fun longPlayerNameIsTruncated() {
         viewModel.onPlayerNameChange(0, "A".repeat(100))
 

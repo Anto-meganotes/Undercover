@@ -34,6 +34,9 @@ class UndercoverGameEngine(
         require(whiteCount >= 0) {
             "Le nombre de Mister White ne peut pas être négatif."
         }
+        require(whiteCount <= MAX_WHITE_COUNT) {
+            "Un seul Mister White est autorisé par partie."
+        }
         require(undercoverCount + whiteCount < names.size) {
             "Il doit rester au moins un civil (${names.size} joueurs, ${undercoverCount + whiteCount} rôles spéciaux)."
         }
@@ -291,6 +294,7 @@ class UndercoverGameEngine(
         const val FINAL_OPTIONS_COUNT = 4
         const val DEFAULT_UNDERCOVER_COUNT = 1
         const val DEFAULT_WHITE_COUNT = 0
+        const val MAX_WHITE_COUNT = 1
         const val WHITE_WORD = "???"
     }
 }

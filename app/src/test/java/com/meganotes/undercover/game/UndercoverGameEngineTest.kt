@@ -297,6 +297,23 @@ class UndercoverGameEngineTest {
     }
 
     @Test
+    fun startRejectsMoreThanOneWhite() {
+        val gameEngine = engine()
+
+        assertThrows(IllegalArgumentException::class.java) {
+            gameEngine.start(names.take(4), listOf(themes.first()), whiteCount = 2)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            gameEngine.start(
+                names.take(6),
+                listOf(themes.first()),
+                undercoverCount = 2,
+                whiteCount = 2
+            )
+        }
+    }
+
+    @Test
     fun whiteWinsWhenEliminated() {
         val gameEngine = engine()
         val voteState = reachVote(
