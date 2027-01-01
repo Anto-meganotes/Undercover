@@ -1393,5 +1393,100 @@ class UndercoverGameEngineTest {
         error("Aucune graine ne satisfait le prédicat")
     }
 
+    @Test
+    fun startAssignsMemeWhenEnabled() {
+        val state = engine().start(
+            names.take(6),
+            listOf(themes.first()),
+            memeCount = 1
+        )
+
+        assertEquals(1, state.players.count { it.isMeme })
+        // Mr. Meme conserve le mot et le camp de son rôle.
+        state.players.forEach { player ->
+            val expectedWord = when {
+                player.isUndercover -> state.pair.undercover
+                player.isWhite -> UndercoverGameEngine.WHITE_WORD
+                else -> state.pair.civilian
+            }
+            assertEquals(expectedWord, player.word)
+        }
+    }
+
+    @Test
+    fun startWithoutMemeAssignsNone() {
+        val state = engine().start(names.take(4), listOf(themes.first()))
+
+        assertEquals(0, state.players.count { it.isMeme })
+    }
+
+    @Test
+    fun startRejectsInvalidMemeCount() {
+        val gameEngine = engine()
+
+        assertThrows(IllegalArgumentException::class.java) {
+            gameEngine.start(names.take(4), listOf(themes.first()), memeCount = -1)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            gameEngine.start(names.take(4), listOf(themes.first()), memeCount = 2)
+        }
+    }
+
+    @Test
+    fun memeCanComeFromAnyTeam() {
+        // Sur plusieurs graines, le tirage doit parfois désigner un
+        // Undercover, parfois un Mister White, parfois un civil : le rôle
+        // ne dépend pas du camp.
+        var seenUndercoverMeme = false
+        var seenWhiteMeme = false
+        var seenCivilianMeme = false
+        for (seed in 1..200) {
+            val state = UndercoverGameEngine(Random(seed)).start(
+                names.take(6),
+                listOf(themes.first()),
+                undercoverCount = 1,
+                whiteCount = 1,
+                memeCount = 1
+            )
+            val meme = state.players.single { it.isMeme }
+            if (meme.isUndercover) seenUndercoverMeme = true
+            if (meme.isWhite) seenWhiteMeme = true
+            if (!meme.isUndercover && !meme.isWhite) seenCivilianMeme = true
+        }
+        assertTrue(seenUndercoverMeme)
+        assertTrue(seenWhiteMeme)
+        assertTrue(seenCivilianMeme)
+    }
+
+    @Test
+    fun memePlayerKeepsHisClueTurnInCluePhase() {
+        // La contrainte de silence de Mr. Meme est d'honneur : la rotation
+        // des tours de la phase CLUE reste identique, y compris pour lui.
+        val gameEngine = engine()
+        var state = gameEngine.start(
+            names.take(4),
+            listOf(themes.first()),
+            memeCount = 1
+        )
+        val memeId = state.players.single { it.isMeme }.id
+        while (state.phase != GamePhase.CLUE) {
+            state = when (state.phase) {
+                GamePhase.WORD_HANDOFF -> gameEngine.revealWord(state)
+                GamePhase.WORD_REVEAL -> gameEngine.wordHidden(state)
+                else -> error("Phase inattendue : ${state.phase}")
+            }
+        }
+
+        val clueTurnIds = mutableListOf<Int>()
+        while (state.phase == GamePhase.CLUE) {
+            clueTurnIds += state.activePlayerId
+            state = gameEngine.clueSubmitted(state)
+        }
+
+        assertEquals(state.players.map { it.id }, clueTurnIds)
+        assertTrue(memeId in clueTurnIds)
+        assertEquals(GamePhase.VOTE_HANDOFF, state.phase)
+    }
+
     private fun engine() = UndercoverGameEngine(Random(42))
 }
