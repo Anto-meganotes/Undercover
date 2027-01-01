@@ -10,7 +10,7 @@ import java.io.Serializable
  * BadParcelableException sur Android) puis invalidés au lieu d'être lus
  * silencieusement.
  */
-internal const val STATE_SERIAL_VERSION: Long = 4L
+internal const val STATE_SERIAL_VERSION: Long = 5L
 
 data class WordPair(
     val civilian: String,
@@ -40,6 +40,14 @@ data class Player(
     val isWhite: Boolean = false,
     val isGoddess: Boolean = false,
     val isLover: Boolean = false,
+    /**
+     * Mr. Meme : pendant la phase CLUE, ce joueur doit donner son indice
+     * uniquement en gestes ou mimiques, sans parler. Contrainte d'honneur
+     * que le moteur ne peut pas vérifier mécaniquement : elle est portée par
+     * l'écran d'indice, qui adapte ses consignes quand le joueur actif est
+     * Mr. Meme. Il conserve le mot et le camp de son rôle.
+     */
+    val isMeme: Boolean = false,
     val eliminated: Boolean = false
 ) : Serializable {
     companion object {

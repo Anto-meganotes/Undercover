@@ -12,7 +12,8 @@ class UndercoverGameEngine(
         undercoverCount: Int = DEFAULT_UNDERCOVER_COUNT,
         whiteCount: Int = DEFAULT_WHITE_COUNT,
         goddessCount: Int = DEFAULT_GODDESS_COUNT,
-        loversCount: Int = DEFAULT_LOVERS_COUNT
+        loversCount: Int = DEFAULT_LOVERS_COUNT,
+        memeCount: Int = DEFAULT_MEME_COUNT
     ): GameState {
         val names = playerNames.map { it.trim() }
         require(names.size in MIN_PLAYERS..MAX_PLAYERS) {
@@ -44,6 +45,9 @@ class UndercoverGameEngine(
         }
         require(loversCount == 0 || names.size >= MIN_PLAYERS_FOR_LOVERS) {
             "Les Amoureux nécessitent au moins $MIN_PLAYERS_FOR_LOVERS joueurs."
+        }
+        require(memeCount in 0..1) {
+            "Mr. Meme est un rôle unique (0 ou 1)."
         }
         require(undercoverCount + whiteCount < names.size) {
             "Il doit rester au moins un civil (${names.size} joueurs, ${undercoverCount + whiteCount} rôles spéciaux)."
@@ -110,6 +114,12 @@ class UndercoverGameEngine(
         } else {
             emptySet()
         }
+        // Mr. Meme : un pouvoir confié à l'un des joueurs, quel que soit son
+        // rôle (civil, Undercover ou Mister White) — il conserve son mot et
+        // son camp. Pendant la phase CLUE, il devra donner son indice
+        // uniquement en gestes, sans parler (contrainte d'honneur affichée
+        // par l'écran d'indice, voir Player.isMeme).
+        val memeId = if (memeCount == 1) names.indices.random(random) else null
         val players = names.mapIndexed { index, name ->
             val isUndercover = index in undercoverIds
             val isWhite = index in whiteIds
@@ -124,7 +134,8 @@ class UndercoverGameEngine(
                 isUndercover = isUndercover,
                 isWhite = isWhite,
                 isGoddess = index == goddessId,
-                isLover = index in loverIds
+                isLover = index in loverIds,
+                isMeme = index == memeId
             )
         }
 
@@ -167,6 +178,13 @@ class UndercoverGameEngine(
         }
     }
 
+    /**
+     * Fait passer la parole au joueur actif suivant. Si le joueur actif est
+     * Mr. Meme (Player.isMeme), son indice doit être donné uniquement en
+     * gestes ou mimiques, sans parler : cette contrainte d'honneur ne peut
+     * pas être vérifiée mécaniquement, elle est affichée par l'écran
+     * d'indice ; la rotation des tours reste identique pour tous.
+     */
     fun clueSubmitted(state: GameState): GameState {
         requirePhase(state, GamePhase.CLUE)
         val nextPlayerId = nextActivePlayerId(state.players, state.activePlayerId)
@@ -451,6 +469,7 @@ class UndercoverGameEngine(
         const val DEFAULT_WHITE_COUNT = 0
         const val DEFAULT_GODDESS_COUNT = 0
         const val DEFAULT_LOVERS_COUNT = 0
+        const val DEFAULT_MEME_COUNT = 0
         const val MIN_PLAYERS_FOR_LOVERS = 5
         const val WHITE_WORD = "???"
     }
