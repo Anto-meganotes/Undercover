@@ -434,6 +434,154 @@ class UndercoverViewModelTest {
         )
     }
 
+    @Test
+    fun loversCountIsCoercedBetweenZeroAndOne() {
+        viewModel.addPlayer() // 5 joueurs : le rôle est débloqué.
+        viewModel.onLoversCountChange(5)
+        assertEquals(1, viewModel.setupUiState.loversCount)
+
+        viewModel.onLoversCountChange(-1)
+        assertEquals(0, viewModel.setupUiState.loversCount)
+    }
+
+    @Test
+    fun loversCountRequiresFivePlayers() {
+        // 4 joueurs par défaut : le rôle reste désactivé.
+        viewModel.onLoversCountChange(1)
+        assertEquals(0, viewModel.setupUiState.loversCount)
+
+        viewModel.addPlayer()
+        viewModel.onLoversCountChange(1)
+        assertEquals(1, viewModel.setupUiState.loversCount)
+
+        // Retirer un joueur repasse sous le minimum : le rôle est borné à 0.
+        viewModel.removePlayer()
+        assertEquals(4, viewModel.setupUiState.playerNames.size)
+        assertEquals(0, viewModel.setupUiState.loversCount)
+    }
+
+    @Test
+    fun gameStartsWithLoversWhenEnabled() {
+        viewModel.addPlayer()
+        viewModel.onLoversCountChange(1)
+
+        viewModel.startGame()
+
+        assertEquals(2, viewModel.gameState!!.players.count { it.isLover })
+    }
+
+    @Test
+    fun loversCountIsPersistedAndRestored() {
+        viewModel.addPlayer()
+        viewModel.onLoversCountChange(1)
+
+        assertEquals(
+            1,
+            savedStateHandle.get<SetupUiState>(UndercoverViewModel.SETUP_STATE_KEY)?.loversCount
+        )
+
+        val restored = UndercoverViewModel(
+            savedStateHandle,
+            UndercoverGameEngine(Random(1))
+        )
+        assertEquals(1, restored.setupUiState.loversCount)
+    }
+
+    @Test
+    fun restoredSetupStateClampsLoversCount() {
+        // Moins de 5 joueurs : le rôle est borné à 0.
+        savedStateHandle[UndercoverViewModel.SETUP_STATE_KEY] = SetupUiState(loversCount = 1)
+
+        val restored = UndercoverViewModel(
+            savedStateHandle,
+            UndercoverGameEngine(Random(1))
+        )
+
+        assertEquals(0, restored.setupUiState.loversCount)
+        assertEquals(
+            restored.setupUiState,
+            savedStateHandle.get<SetupUiState>(UndercoverViewModel.SETUP_STATE_KEY)
+        )
+    }
+
+    @Test
+    fun restoredSetupStateClampsExcessLoversCount() {
+        savedStateHandle[UndercoverViewModel.SETUP_STATE_KEY] = SetupUiState(
+            playerNames = List(6) { "Joueur ${it + 1}" },
+            loversCount = 7
+        )
+
+        val restored = UndercoverViewModel(
+            savedStateHandle,
+            UndercoverGameEngine(Random(1))
+        )
+
+        assertEquals(1, restored.setupUiState.loversCount)
+    }
+
+    @Test
+    fun rematchKeepsLoversEnabled() {
+        viewModel.addPlayer()
+        viewModel.onLoversCountChange(1)
+        viewModel.startGame()
+        val firstState = viewModel.gameState!!
+
+        viewModel.rematch(firstState)
+
+        assertEquals(2, viewModel.gameState!!.players.count { it.isLover })
+    }
+
+    @Test
+    fun loversChainEliminationThroughViewModel() {
+        viewModel.addPlayer()
+        viewModel.onLoversCountChange(1)
+        viewModel.startGame()
+        var state = viewModel.gameState!!
+        while (state.phase != GamePhase.VOTE) {
+            when (state.phase) {
+                GamePhase.WORD_HANDOFF -> viewModel.onRevealWord(state)
+                GamePhase.WORD_REVEAL -> viewModel.onWordHidden(state)
+                GamePhase.CLUE -> viewModel.onClueSubmitted(state)
+                GamePhase.VOTE_HANDOFF -> viewModel.onVotingStarted(state)
+                else -> error("Phase inattendue : ${state.phase}")
+            }
+            state = viewModel.gameState!!
+        }
+
+        // 5 joueurs, 1 Undercover : au moins un amoureux est civil.
+        val lovers = state.players.filter { it.isLover }
+        assertEquals(2, lovers.size)
+        val target = lovers.first { !it.isUndercover && !it.isWhite }
+        val partner = lovers.first { it.id != target.id }
+
+        while (state.phase == GamePhase.VOTE || state.phase == GamePhase.VOTE_HANDOFF) {
+            if (state.phase == GamePhase.VOTE_HANDOFF) {
+                viewModel.onVotingStarted(state)
+            } else {
+                val suspect = if (state.activePlayerId == target.id) {
+                    state.activePlayers.first { it.id != target.id }
+                } else {
+                    target
+                }
+                viewModel.onVote(state, suspect.id)
+            }
+            state = viewModel.gameState!!
+        }
+
+        // Le vote emporte les deux amoureux et révèle leur lien.
+        assertEquals(target.id, state.eliminatedPlayerId)
+        assertEquals(partner.id, state.eliminatedLoverId)
+        assertTrue(state.playerById(target.id).eliminated)
+        assertTrue(state.playerById(partner.id).eliminated)
+        assertTrue(
+            state.phase == GamePhase.ROUND_RESULT || state.phase == GamePhase.GAME_OVER
+        )
+        assertEquals(
+            state,
+            savedStateHandle.get<GameState>(UndercoverViewModel.GAME_STATE_KEY)
+        )
+    }
+
     private fun advanceToClue(): GameState {
         var state = viewModel.gameState!!
         while (state.phase != GamePhase.CLUE) {

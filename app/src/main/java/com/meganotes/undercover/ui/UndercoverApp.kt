@@ -176,10 +176,12 @@ private fun SetupScreen(
                 undercoverCount = state.undercoverCount,
                 whiteCount = state.whiteCount,
                 goddessCount = state.goddessCount,
+                loversCount = state.loversCount,
                 playerCount = state.playerNames.size,
                 onUndercoverChange = viewModel::onUndercoverCountChange,
                 onWhiteChange = viewModel::onWhiteCountChange,
-                onGoddessChange = viewModel::onGoddessCountChange
+                onGoddessChange = viewModel::onGoddessCountChange,
+                onLoversChange = viewModel::onLoversCountChange
             )
         }
         item {
@@ -355,10 +357,12 @@ private fun RolesCard(
     undercoverCount: Int,
     whiteCount: Int,
     goddessCount: Int,
+    loversCount: Int,
     playerCount: Int,
     onUndercoverChange: (Int) -> Unit,
     onWhiteChange: (Int) -> Unit,
-    onGoddessChange: (Int) -> Unit
+    onGoddessChange: (Int) -> Unit,
+    onLoversChange: (Int) -> Unit
 ) {
     val maxSpecial = (playerCount - 1).coerceAtLeast(1)
     val maxWhite = (maxSpecial - undercoverCount).coerceAtLeast(0)
@@ -398,8 +402,22 @@ private fun RolesCard(
                 max = 1,
                 onChange = onGoddessChange
             )
+            RoleStepper(
+                emoji = "💕",
+                label = "Les Amoureux",
+                description = "Deux joueurs secrets liés, de n’importe quel camp : si l’un est éliminé, l’autre l’est aussi et leur lien est révélé.",
+                count = loversCount,
+                min = 0,
+                max = if (playerCount >= UndercoverGameEngine.MIN_PLAYERS_FOR_LOVERS) 1 else 0,
+                onChange = onLoversChange
+            )
             Text(
-                text = "${playerCount - undercoverCount - whiteCount} civils • au moins 1 civil requis",
+                text = "${playerCount - undercoverCount - whiteCount} civils • au moins 1 civil requis" +
+                    if (playerCount < UndercoverGameEngine.MIN_PLAYERS_FOR_LOVERS) {
+                        " • Amoureux dès ${UndercoverGameEngine.MIN_PLAYERS_FOR_LOVERS} joueurs"
+                    } else {
+                        ""
+                    },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -455,6 +473,8 @@ private fun GameScreen(
         GamePhase.WORD_REVEAL -> WordRevealScreen(
             player = state.activePlayer,
             themeName = state.themeName,
+            // Seuls les amoureux apprennent l'identité de leur partenaire.
+            loverPartnerName = state.loverPartnerOf(state.activePlayerId)?.name,
             onWordHidden = { viewModel.onWordHidden(state) },
             modifier = modifier
         )
@@ -565,6 +585,7 @@ private fun HandoffScreen(
 private fun WordRevealScreen(
     player: Player,
     themeName: String,
+    loverPartnerName: String?,
     onWordHidden: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -615,6 +636,15 @@ private fun WordRevealScreen(
         if (player.isGoddess) {
             Text(
                 text = "Tu es la Déesse de la Justice : en cas d’égalité des votes, tu désignes qui est éliminé. Ce pouvoir te survit, même éliminée.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.primary,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(bottom = 20.dp)
+            )
+        }
+        if (loverPartnerName != null) {
+            Text(
+                text = "💕 Tu fais partie des Amoureux : ton âme sœur est $loverPartnerName. Si l’un de vous deux est éliminé, l’autre l’est automatiquement aussi, et votre lien sera révélé !",
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.primary,
                 textAlign = TextAlign.Center,
@@ -836,6 +866,16 @@ private fun RoundResultScreen(
             textAlign = TextAlign.Center,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        // Règle des Amoureux : le partenaire emporté par le lien est révélé.
+        state.eliminatedLoverId?.let { partnerId ->
+            val partner = state.playerById(partnerId)
+            Text(
+                text = "💔 ${partner.name} est éliminé aussi : ${eliminatedPlayer?.name} et ${partner.name} étaient les Amoureux, et leur lien est désormais révélé !",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.primary,
+                textAlign = TextAlign.Center
+            )
+        }
         VoteSummary(state)
         PrimaryButton(label = "Manche suivante", onClick = onNextRound)
     }
@@ -944,6 +984,18 @@ private fun GameOverScreen(
             style = MaterialTheme.typography.bodyLarge,
             textAlign = TextAlign.Center
         )
+        // Règle des Amoureux : si le lien a emporté un joueur lors de la
+        // dernière élimination, la révélation reste affichée en fin de partie.
+        state.eliminatedLoverId?.let { partnerId ->
+            val partner = state.playerById(partnerId)
+            val voted = state.eliminatedPlayerId?.let(state::playerById)
+            Text(
+                text = "💔 ${partner.name} a suivi ${voted?.name} dans la mort : ils étaient les Amoureux, et leur lien est révélé.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.primary,
+                textAlign = TextAlign.Center
+            )
+        }
         Card(
             colors = CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.primaryContainer
@@ -1009,7 +1061,8 @@ private fun GameOverScreen(
                                     player.isWhite -> "🤍 Mister White"
                                     player.isUndercover -> "🕵️ Undercover"
                                     else -> "😇 Civil"
-                                } + if (player.isGoddess) " ⚖️" else "",
+                                } + (if (player.isGoddess) " ⚖️" else "") +
+                                    (if (player.isLover) " 💕" else ""),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = if (player.isUndercover) {
                                     MaterialTheme.colorScheme.primary

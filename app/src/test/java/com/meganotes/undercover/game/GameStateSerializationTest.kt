@@ -116,6 +116,60 @@ class GameStateSerializationTest {
     }
 
     @Test
+    fun setupStateWithLoversCanBeSerialized() {
+        val setup = SetupUiState(loversCount = 1)
+
+        assertEquals(setup, roundTrip(setup))
+    }
+
+    @Test
+    fun gameStateWithLoversCanBeSerialized() {
+        val state = UndercoverGameEngine(Random(7)).start(
+            listOf("Alice", "Bruno", "Chloé", "David", "Emma", "Lucas"),
+            WordRepository.themes,
+            loversCount = 1
+        )
+        assertEquals(2, state.players.count { it.isLover })
+
+        val restored = roundTrip(state) as GameState
+
+        assertEquals(state, restored)
+        assertEquals(2, restored.players.count { it.isLover })
+    }
+
+    @Test
+    fun gameStateAfterLoverChainEliminationCanBeSerialized() {
+        val engine = UndercoverGameEngine(Random(7))
+        var state = advanceToVote(
+            engine,
+            engine.start(
+                listOf("Alice", "Bruno", "Chloé", "David", "Emma", "Lucas"),
+                WordRepository.themes,
+                loversCount = 1
+            )
+        )
+        // Tout le monde vote contre un amoureux : le lien emporte son
+        // partenaire, quelle que soit la phase qui suit.
+        val target = state.players.first { it.isLover }
+        while (state.phase == GamePhase.VOTE || state.phase == GamePhase.VOTE_HANDOFF) {
+            state = if (state.phase == GamePhase.VOTE_HANDOFF) {
+                engine.votingStarted(state)
+            } else {
+                val suspect = if (state.activePlayerId == target.id) {
+                    state.activePlayers.first { it.id != target.id }
+                } else {
+                    target
+                }
+                engine.vote(state, suspect.id)
+            }
+        }
+        assertEquals(target.id, state.eliminatedPlayerId)
+        assertTrue(state.eliminatedLoverId != null)
+
+        assertEquals(state, roundTrip(state))
+    }
+
+    @Test
     fun serialVersionUIDsArePinnedToStateSchemaVersion() {
         val classes = listOf(
             WordPair::class.java,

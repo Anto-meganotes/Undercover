@@ -17,6 +17,7 @@ data class SetupUiState(
     val undercoverCount: Int = UndercoverGameEngine.DEFAULT_UNDERCOVER_COUNT,
     val whiteCount: Int = UndercoverGameEngine.DEFAULT_WHITE_COUNT,
     val goddessCount: Int = UndercoverGameEngine.DEFAULT_GODDESS_COUNT,
+    val loversCount: Int = UndercoverGameEngine.DEFAULT_LOVERS_COUNT,
     val errorMessage: String? = null
 ) : Serializable {
     companion object {
@@ -107,6 +108,15 @@ class UndercoverViewModel(
         updateSetup { current ->
             current.copy(
                 goddessCount = count.coerceIn(0, 1),
+                errorMessage = null
+            )
+        }
+    }
+
+    fun onLoversCountChange(count: Int) {
+        updateSetup { current ->
+            current.copy(
+                loversCount = count.coerceIn(0, maxLoversCount(current.playerNames.size)),
                 errorMessage = null
             )
         }
@@ -203,7 +213,8 @@ class UndercoverViewModel(
                 previousState,
                 undercoverCount = setupUiState.undercoverCount,
                 whiteCount = setupUiState.whiteCount,
-                goddessCount = setupUiState.goddessCount
+                goddessCount = setupUiState.goddessCount,
+                loversCount = setupUiState.loversCount
             )
             gameState = newGame
             savedStateHandle[GAME_STATE_KEY] = newGame
@@ -220,6 +231,10 @@ class UndercoverViewModel(
 
     private fun maxSpecialRoles(playerCount: Int): Int =
         (playerCount - 1).coerceAtLeast(1)
+
+    /** Les Amoureux exigent au moins 5 joueurs : 0 ou 1 selon l'effectif. */
+    private fun maxLoversCount(playerCount: Int): Int =
+        if (playerCount >= UndercoverGameEngine.MIN_PLAYERS_FOR_LOVERS) 1 else 0
 
     /**
      * Restaure l'état de configuration, ou l'invalide explicitement s'il est
@@ -266,16 +281,19 @@ class UndercoverViewModel(
         val clampedUndercover = undercoverCount.coerceIn(1, maxRoles)
         val clampedWhite = whiteCount.coerceIn(0, maxRoles - clampedUndercover)
         val clampedGoddess = goddessCount.coerceIn(0, 1)
+        val clampedLovers = loversCount.coerceIn(0, maxLoversCount(playerNames.size))
         return if (clampedUndercover == undercoverCount &&
             clampedWhite == whiteCount &&
-            clampedGoddess == goddessCount
+            clampedGoddess == goddessCount &&
+            clampedLovers == loversCount
         ) {
             this
         } else {
             copy(
                 undercoverCount = clampedUndercover,
                 whiteCount = clampedWhite,
-                goddessCount = clampedGoddess
+                goddessCount = clampedGoddess,
+                loversCount = clampedLovers
             )
         }
     }

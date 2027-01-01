@@ -109,6 +109,17 @@ data class GameState(
 
     fun playerById(id: Int): Player = players.first { it.id == id }
 
+    /**
+     * Partenaire amoureux du joueur désigné : null si ce joueur n'est pas
+     * amoureux — le lien doit rester secret pour les autres joueurs — ou si
+     * son partenaire est introuvable.
+     */
+    fun loverPartnerOf(playerId: Int): Player? {
+        val player = players.firstOrNull { it.id == playerId } ?: return null
+        if (!player.isLover) return null
+        return players.firstOrNull { it.isLover && it.id != playerId }
+    }
+
     companion object {
         private const val serialVersionUID: Long = STATE_SERIAL_VERSION
     }

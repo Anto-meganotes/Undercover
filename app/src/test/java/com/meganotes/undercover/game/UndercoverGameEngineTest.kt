@@ -1350,6 +1350,23 @@ class UndercoverGameEngineTest {
         assertEquals(finalState.pair.civilian, result.finalGuess)
     }
 
+    @Test
+    fun loverPartnerLookupKeepsLinkSecretForNonLovers() {
+        val (_, state) = startWithLovers { true }
+        val lovers = state.players.filter { it.isLover }
+        assertEquals(2, lovers.size)
+        val nonLover = state.players.first { !it.isLover }
+
+        // Un joueur non amoureux ne doit jamais apprendre qui sont les
+        // amoureux (fuite d'information dans la révélation de mot).
+        assertNull(state.loverPartnerOf(nonLover.id))
+        // Chaque amoureux connaît son partenaire, symétriquement.
+        assertEquals(lovers[1].id, state.loverPartnerOf(lovers[0].id)?.id)
+        assertEquals(lovers[0].id, state.loverPartnerOf(lovers[1].id)?.id)
+        // Un identifiant inconnu ne renvoie rien.
+        assertNull(state.loverPartnerOf(-1))
+    }
+
     /**
      * Cherche une graine dont le tirage des Amoureux satisfait le prédicat,
      * pour tester des configurations de camps précis sans les figer.
