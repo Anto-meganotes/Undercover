@@ -357,10 +357,7 @@ private fun RolesCard(
     onWhiteChange: (Int) -> Unit
 ) {
     val maxSpecial = (playerCount - 1).coerceAtLeast(1)
-    val maxWhite = minOf(
-        UndercoverGameEngine.MAX_WHITE_COUNT,
-        (maxSpecial - undercoverCount).coerceAtLeast(0)
-    )
+    val maxWhite = (maxSpecial - undercoverCount).coerceAtLeast(0)
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -382,7 +379,7 @@ private fun RolesCard(
             RoleStepper(
                 emoji = "🤍",
                 label = "Mister White",
-                description = "N’a aucun mot. Gagne en étant éliminé.",
+                description = "N’a aucun mot. Éliminé, il peut deviner le mot des civils pour gagner ; sinon, il gagne en survivant.",
                 count = whiteCount,
                 min = 0,
                 max = maxWhite,
@@ -471,14 +468,21 @@ private fun GameScreen(
             onNextRound = { viewModel.onNextRound(state) },
             modifier = modifier
         )
-        GamePhase.FINAL_HANDOFF -> HandoffScreen(
-            emoji = "🕵️",
-            title = "L’Undercover a été éliminé !",
-            description = "${state.activePlayer.name} a une dernière chance : retrouver le mot des civils pour gagner.",
-            buttonLabel = "Voir les propositions",
-            onContinue = { viewModel.onFinalGuessStarted(state) },
-            modifier = modifier
-        )
+        GamePhase.FINAL_HANDOFF -> {
+            val guesser = state.activePlayer
+            HandoffScreen(
+                emoji = if (guesser.isWhite) "🤍" else "🕵️",
+                title = if (guesser.isWhite) {
+                    "Mister White éliminé !"
+                } else {
+                    "L’Undercover a été éliminé !"
+                },
+                description = "${guesser.name} a une dernière chance : retrouver le mot des civils pour gagner.",
+                buttonLabel = "Voir les propositions",
+                onContinue = { viewModel.onFinalGuessStarted(state) },
+                modifier = modifier
+            )
+        }
         GamePhase.FINAL_GUESS -> FinalGuessScreen(
             state = state,
             onFinalGuess = { guess -> viewModel.onFinalGuess(state, guess) },
@@ -779,6 +783,10 @@ private fun GameOverScreen(
 ) {
     val undercoverWins = state.winner == Winner.UNDERCOVER
     val whiteWins = state.winner == Winner.WHITE
+    // En fin de partie après une dernière chance, activePlayerId désigne le
+    // joueur qui a deviné (submitFinalGuess ne le change pas).
+    val guesser = if (state.finalGuess != null) state.activePlayer else null
+    val civilianWordGuessed = state.finalGuess == state.pair.civilian
     ScrollingGameContent(modifier = modifier) {
         Text(
             text = when (state.winner) {
@@ -790,7 +798,11 @@ private fun GameOverScreen(
         )
         Text(
             text = when (state.winner) {
-                Winner.WHITE -> "Mister White gagne !"
+                Winner.WHITE -> if (state.players.count { it.isWhite } > 1) {
+                    "Les Mister White gagnent !"
+                } else {
+                    "Mister White gagne !"
+                }
                 Winner.UNDERCOVER -> "Les Undercovers gagnent !"
                 else -> "Les civils gagnent !"
             },
@@ -801,11 +813,22 @@ private fun GameOverScreen(
         )
         Text(
             text = when {
-                whiteWins -> "Le Mister White a été éliminé : il remporte la partie."
-                state.finalGuess != null && undercoverWins -> "L’Undercover a trouvé le mot des civils."
-                state.finalGuess != null -> "L’Undercover a choisi le mauvais mot."
-                undercoverWins -> "Les civils ne sont plus assez nombreux."
-                else -> "Tous les infiltrés ont été démasqués."
+                whiteWins && guesser?.isWhite == true && civilianWordGuessed ->
+                    "Le Mister White a deviné le mot des civils lors de sa dernière chance."
+                whiteWins ->
+                    "Au moins un Mister White a survécu jusqu’à la fin."
+                undercoverWins && guesser?.isUndercover == true && civilianWordGuessed ->
+                    "L’Undercover a trouvé le mot des civils."
+                undercoverWins && guesser != null ->
+                    "Le Mister White a raté sa dernière chance : les Undercovers sont majoritaires."
+                undercoverWins ->
+                    "Les civils ne sont plus assez nombreux."
+                guesser?.isUndercover == true ->
+                    "L’Undercover a choisi le mauvais mot."
+                guesser?.isWhite == true ->
+                    "Le Mister White a raté sa dernière chance."
+                else ->
+                    "Tous les infiltrés ont été démasqués."
             },
             style = MaterialTheme.typography.bodyLarge,
             textAlign = TextAlign.Center

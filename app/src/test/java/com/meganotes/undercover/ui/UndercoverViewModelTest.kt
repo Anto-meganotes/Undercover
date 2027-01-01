@@ -103,10 +103,18 @@ class UndercoverViewModelTest {
     }
 
     @Test
-    fun whiteCountIsCappedAtOne() {
+    fun whiteCountCanExceedOne() {
+        viewModel.onWhiteCountChange(2)
+
+        assertEquals(2, viewModel.setupUiState.whiteCount)
+    }
+
+    @Test
+    fun whiteCountIsCappedByAvailableSlots() {
+        // 4 joueurs et 1 Undercover : au plus 2 Whites (au moins 1 civil requis).
         viewModel.onWhiteCountChange(5)
 
-        assertEquals(1, viewModel.setupUiState.whiteCount)
+        assertEquals(2, viewModel.setupUiState.whiteCount)
     }
 
     @Test
@@ -133,7 +141,7 @@ class UndercoverViewModelTest {
     fun restoredSetupStateIsClampedToValidRoles() {
         savedStateHandle[UndercoverViewModel.SETUP_STATE_KEY] = SetupUiState(
             playerNames = List(6) { "Joueur ${it + 1}" },
-            whiteCount = 3
+            whiteCount = 9
         )
 
         val restored = UndercoverViewModel(
@@ -141,8 +149,34 @@ class UndercoverViewModelTest {
             UndercoverGameEngine(Random(1))
         )
 
-        assertEquals(1, restored.setupUiState.whiteCount)
+        // 6 joueurs et 1 Undercover : au plus 4 Whites (au moins 1 civil requis).
+        assertEquals(4, restored.setupUiState.whiteCount)
         assertEquals(1, restored.setupUiState.undercoverCount)
+    }
+
+    @Test
+    fun removingPlayerClampsWhiteCount() {
+        viewModel.onWhiteCountChange(2)
+        assertEquals(2, viewModel.setupUiState.whiteCount)
+
+        viewModel.removePlayer()
+
+        assertEquals(3, viewModel.setupUiState.playerNames.size)
+        assertEquals(1, viewModel.setupUiState.undercoverCount)
+        // 3 joueurs et 1 Undercover : au plus 1 White.
+        assertEquals(1, viewModel.setupUiState.whiteCount)
+    }
+
+    @Test
+    fun gameStartsWithMultipleWhites() {
+        viewModel.onWhiteCountChange(2)
+
+        viewModel.startGame()
+
+        val state = viewModel.gameState!!
+        assertEquals(2, state.players.count { it.isWhite })
+        assertEquals(1, state.players.count { it.isUndercover })
+        assertEquals(1, state.players.count { !it.isUndercover && !it.isWhite })
     }
 
     @Test

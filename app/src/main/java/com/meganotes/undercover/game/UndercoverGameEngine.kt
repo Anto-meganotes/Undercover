@@ -34,9 +34,6 @@ class UndercoverGameEngine(
         require(whiteCount >= 0) {
             "Le nombre de Mister White ne peut pas être négatif."
         }
-        require(whiteCount <= MAX_WHITE_COUNT) {
-            "Un seul Mister White est autorisé par partie."
-        }
         require(undercoverCount + whiteCount < names.size) {
             "Il doit rester au moins un civil (${names.size} joueurs, ${undercoverCount + whiteCount} rôles spéciaux)."
         }
@@ -204,16 +201,58 @@ class UndercoverGameEngine(
         require(guess in state.finalOptions) {
             "Ce mot ne fait pas partie des propositions."
         }
-        val winner = if (guess == state.pair.civilian) {
-            Winner.UNDERCOVER
-        } else {
-            Winner.CIVILIANS
+        val guesser = state.activePlayer
+        if (guess == state.pair.civilian) {
+            // Dernière chance réussie : le devin gagne, qu'il soit Undercover
+            // ou Mister White.
+            val winner = if (guesser.isWhite) Winner.WHITE else Winner.UNDERCOVER
+            return state.copy(
+                phase = GamePhase.GAME_OVER,
+                winner = winner,
+                finalGuess = guess
+            )
         }
-        return state.copy(
-            phase = GamePhase.GAME_OVER,
-            winner = winner,
-            finalGuess = guess
-        )
+        if (guesser.isUndercover) {
+            // Dernier Undercover éliminé : sa dernière chance a échoué. Un
+            // Mister White encore en jeu remporte la partie par survie.
+            val winner = if (hasSurvivingWhite(state.players)) {
+                Winner.WHITE
+            } else {
+                Winner.CIVILIANS
+            }
+            return state.copy(
+                phase = GamePhase.GAME_OVER,
+                winner = winner,
+                finalGuess = guess
+            )
+        }
+        // Mister White éliminé : sa dernière chance a échoué. La partie
+        // continue, sauf si les Undercovers sont déjà aussi nombreux que les
+        // civils : dans ce cas un Mister White survivant gagne par survie,
+        // sinon les Undercovers l'emportent.
+        val remainingUndercover = state.players.count { !it.eliminated && it.isUndercover }
+        val remainingCivilians = state.players.count {
+            !it.eliminated && !it.isUndercover && !it.isWhite
+        }
+        return if (remainingCivilians <= remainingUndercover) {
+            val winner = if (hasSurvivingWhite(state.players)) {
+                Winner.WHITE
+            } else {
+                Winner.UNDERCOVER
+            }
+            state.copy(
+                phase = GamePhase.GAME_OVER,
+                winner = winner,
+                finalGuess = guess
+            )
+        } else {
+            state.copy(
+                phase = GamePhase.ROUND_RESULT,
+                activePlayerId = firstActivePlayerId(state.players),
+                eliminatedPlayerId = guesser.id,
+                voteTie = false
+            )
+        }
     }
 
     private fun resolveVotes(state: GameState): GameState {
@@ -236,14 +275,15 @@ class UndercoverGameEngine(
         }
         val eliminatedPlayer = players.first { it.id == eliminatedId }
 
+        // Un Mister White éliminé a sa dernière chance de deviner le mot des
+        // civils, comme l'Undercover (voir submitFinalGuess).
         if (eliminatedPlayer.isWhite) {
             return state.copy(
-                phase = GamePhase.GAME_OVER,
+                phase = GamePhase.FINAL_HANDOFF,
                 players = players,
                 activePlayerId = eliminatedId,
                 eliminatedPlayerId = eliminatedId,
-                voteTie = false,
-                winner = Winner.WHITE
+                voteTie = false
             )
         }
 
@@ -267,11 +307,17 @@ class UndercoverGameEngine(
         )
 
         return if (remainingCivilians <= remainingUndercover) {
-            result.copy(phase = GamePhase.GAME_OVER, winner = Winner.UNDERCOVER)
+            // Les civils ne sont plus majoritaires : les Undercovers l'emportent,
+            // sauf si un Mister White est encore en jeu — il gagne par survie.
+            val winner = if (hasSurvivingWhite(players)) Winner.WHITE else Winner.UNDERCOVER
+            result.copy(phase = GamePhase.GAME_OVER, winner = winner)
         } else {
             result.copy(phase = GamePhase.ROUND_RESULT)
         }
     }
+
+    private fun hasSurvivingWhite(players: List<Player>): Boolean =
+        players.any { !it.eliminated && it.isWhite }
 
     private fun nextActivePlayerId(players: List<Player>, currentId: Int): Int? {
         val activeIds = players.filterNot { it.eliminated }.map { it.id }
@@ -296,7 +342,6 @@ class UndercoverGameEngine(
         const val FINAL_OPTIONS_COUNT = 4
         const val DEFAULT_UNDERCOVER_COUNT = 1
         const val DEFAULT_WHITE_COUNT = 0
-        const val MAX_WHITE_COUNT = 1
         const val WHITE_WORD = "???"
     }
 }
