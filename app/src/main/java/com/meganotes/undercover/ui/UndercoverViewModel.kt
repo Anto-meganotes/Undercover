@@ -93,10 +93,8 @@ class UndercoverViewModel(
 
     fun onWhiteCountChange(count: Int) {
         updateSetup { current ->
-            val maxWhite = minOf(
-                UndercoverGameEngine.MAX_WHITE_COUNT,
+            val maxWhite =
                 (maxSpecialRoles(current.playerNames.size) - current.undercoverCount).coerceAtLeast(0)
-            )
             current.copy(
                 whiteCount = count.coerceIn(0, maxWhite),
                 errorMessage = null
@@ -249,10 +247,7 @@ class UndercoverViewModel(
     private fun SetupUiState.withClampedRoles(): SetupUiState {
         val maxRoles = maxSpecialRoles(playerNames.size)
         val clampedUndercover = undercoverCount.coerceIn(1, maxRoles)
-        val clampedWhite = whiteCount.coerceIn(
-            0,
-            minOf(UndercoverGameEngine.MAX_WHITE_COUNT, maxRoles - clampedUndercover)
-        )
+        val clampedWhite = whiteCount.coerceIn(0, maxRoles - clampedUndercover)
         return if (clampedUndercover == undercoverCount && clampedWhite == whiteCount) {
             this
         } else {

@@ -345,24 +345,47 @@ class UndercoverGameEngineTest {
     }
 
     @Test
-    fun startRejectsMoreThanOneWhite() {
+    fun startAcceptsMultipleWhites() {
+        val state = engine().start(
+            names.take(6),
+            listOf(themes.first()),
+            undercoverCount = 1,
+            whiteCount = 3
+        )
+
+        assertEquals(1, state.players.count { it.isUndercover })
+        assertEquals(3, state.players.count { it.isWhite })
+        assertEquals(2, state.players.count { !it.isUndercover && !it.isWhite })
+        state.players.filter { it.isWhite }.forEach { white ->
+            assertEquals(UndercoverGameEngine.WHITE_WORD, white.word)
+        }
+    }
+
+    @Test
+    fun startRejectsTooManySpecialRoles() {
         val gameEngine = engine()
 
+        // 4 joueurs : 1 Undercover + 3 Whites ne laisse aucun civil.
         assertThrows(IllegalArgumentException::class.java) {
-            gameEngine.start(names.take(4), listOf(themes.first()), whiteCount = 2)
+            gameEngine.start(
+                names.take(4),
+                listOf(themes.first()),
+                undercoverCount = 1,
+                whiteCount = 3
+            )
         }
         assertThrows(IllegalArgumentException::class.java) {
             gameEngine.start(
                 names.take(6),
                 listOf(themes.first()),
                 undercoverCount = 2,
-                whiteCount = 2
+                whiteCount = 4
             )
         }
     }
 
     @Test
-    fun whiteWinsWhenEliminated() {
+    fun eliminatedWhiteGetsFinalGuessChance() {
         val gameEngine = engine()
         val voteState = reachVote(
             gameEngine,
@@ -378,9 +401,249 @@ class UndercoverGameEngineTest {
             }
         }
 
+        assertEquals(GamePhase.FINAL_HANDOFF, result.phase)
+        assertEquals(white.id, result.activePlayerId)
+        assertEquals(white.id, result.eliminatedPlayerId)
+        assertTrue(result.playerById(white.id).eliminated)
+        assertNull(result.winner)
+    }
+
+    @Test
+    fun whiteWinsWithCorrectFinalGuess() {
+        val gameEngine = engine()
+        val finalState = reachWhiteFinalGuess(gameEngine, names.take(5), whiteCount = 1)
+        val white = finalState.activePlayer
+        assertTrue(white.isWhite)
+
+        val result = gameEngine.submitFinalGuess(
+            gameEngine.finalGuessStarted(finalState),
+            finalState.pair.civilian
+        )
+
         assertEquals(GamePhase.GAME_OVER, result.phase)
         assertEquals(Winner.WHITE, result.winner)
+        assertEquals(finalState.pair.civilian, result.finalGuess)
+    }
+
+    @Test
+    fun whiteFailedFinalGuessContinuesGameWhenCiviliansRemainMajority() {
+        val gameEngine = engine()
+        val finalState = reachWhiteFinalGuess(gameEngine, names.take(5), whiteCount = 1)
+        val white = finalState.activePlayer
+        val wrongGuess = finalState.finalOptions.first { it != finalState.pair.civilian }
+
+        val result = gameEngine.submitFinalGuess(
+            gameEngine.finalGuessStarted(finalState),
+            wrongGuess
+        )
+
+        assertEquals(GamePhase.ROUND_RESULT, result.phase)
+        assertNull(result.winner)
+        assertEquals(white.id, result.eliminatedPlayerId)
         assertTrue(result.playerById(white.id).eliminated)
+
+        val nextRound = gameEngine.nextRound(result)
+        assertEquals(GamePhase.CLUE, nextRound.phase)
+        assertEquals(2, nextRound.round)
+        assertTrue(nextRound.playerById(white.id).eliminated)
+    }
+
+    @Test
+    fun whiteFailedFinalGuessEndsGameWhenUndercoversAreMajority() {
+        val gameEngine = engine()
+        // 5 joueurs : 2 Undercovers, 1 White, 2 civils. Une fois le White
+        // éliminé, les Undercovers sont aussi nombreux que les civils.
+        val finalState = reachWhiteFinalGuess(
+            gameEngine,
+            names.take(5),
+            undercoverCount = 2,
+            whiteCount = 1
+        )
+        val wrongGuess = finalState.finalOptions.first { it != finalState.pair.civilian }
+
+        val result = gameEngine.submitFinalGuess(
+            gameEngine.finalGuessStarted(finalState),
+            wrongGuess
+        )
+
+        assertEquals(GamePhase.GAME_OVER, result.phase)
+        assertEquals(Winner.UNDERCOVER, result.winner)
+        assertEquals(wrongGuess, result.finalGuess)
+    }
+
+    @Test
+    fun survivingWhiteWinsWhenOtherWhiteFailsFinalGuess() {
+        val gameEngine = engine()
+        // 5 joueurs : 2 Undercovers, 2 Whites, 1 civil. Le premier White
+        // éliminé rate sa dernière chance ; le second, survivant, gagne.
+        val finalState = reachWhiteFinalGuess(
+            gameEngine,
+            names.take(5),
+            undercoverCount = 2,
+            whiteCount = 2
+        )
+        val wrongGuess = finalState.finalOptions.first { it != finalState.pair.civilian }
+
+        val result = gameEngine.submitFinalGuess(
+            gameEngine.finalGuessStarted(finalState),
+            wrongGuess
+        )
+
+        assertEquals(GamePhase.GAME_OVER, result.phase)
+        assertEquals(Winner.WHITE, result.winner)
+        assertEquals(1, result.players.count { !it.eliminated && it.isWhite })
+    }
+
+    @Test
+    fun whiteWinsBySurvivalWhenCiviliansLoseMajority() {
+        val gameEngine = engine()
+        // 3 joueurs : 1 Undercover, 1 White, 1 civil. Le civil est éliminé :
+        // les Undercovers sont majoritaires mais le White survivant gagne.
+        val voteState = reachVote(
+            gameEngine,
+            gameEngine.start(
+                names.take(3),
+                listOf(themes.first()),
+                undercoverCount = 1,
+                whiteCount = 1
+            )
+        )
+        val civilian = voteState.players.first { !it.isUndercover && !it.isWhite }
+
+        val result = castVotes(gameEngine, voteState) { currentState, voter ->
+            if (voter.id == civilian.id) {
+                currentState.activePlayers.first { it.id != voter.id }
+            } else {
+                civilian
+            }
+        }
+
+        assertEquals(GamePhase.GAME_OVER, result.phase)
+        assertEquals(Winner.WHITE, result.winner)
+        assertTrue(result.playerById(civilian.id).eliminated)
+    }
+
+    @Test
+    fun whiteWinsBySurvivalWhenUndercoverFailsFinalGuess() {
+        val gameEngine = engine()
+        // 4 joueurs : 1 Undercover, 1 White, 2 civils. L'Undercover est
+        // éliminé et rate sa dernière chance : le White survivant gagne.
+        val voteState = reachVote(
+            gameEngine,
+            gameEngine.start(
+                names.take(4),
+                listOf(themes.first()),
+                undercoverCount = 1,
+                whiteCount = 1
+            )
+        )
+        val undercover = voteState.players.single { it.isUndercover }
+        val finalState = castVotes(gameEngine, voteState) { currentState, voter ->
+            if (voter.isUndercover) {
+                currentState.activePlayers.first { !it.isUndercover }
+            } else {
+                undercover
+            }
+        }
+        assertEquals(GamePhase.FINAL_HANDOFF, finalState.phase)
+        val wrongGuess = finalState.finalOptions.first { it != finalState.pair.civilian }
+
+        val result = gameEngine.submitFinalGuess(
+            gameEngine.finalGuessStarted(finalState),
+            wrongGuess
+        )
+
+        assertEquals(GamePhase.GAME_OVER, result.phase)
+        assertEquals(Winner.WHITE, result.winner)
+    }
+
+    @Test
+    fun undercoverCorrectFinalGuessWinsDespiteSurvivingWhite() {
+        val gameEngine = engine()
+        // Même configuration : une dernière chance réussie par l'Undercover
+        // lui donne la victoire, même si un White est encore en jeu.
+        val voteState = reachVote(
+            gameEngine,
+            gameEngine.start(
+                names.take(4),
+                listOf(themes.first()),
+                undercoverCount = 1,
+                whiteCount = 1
+            )
+        )
+        val undercover = voteState.players.single { it.isUndercover }
+        val finalState = castVotes(gameEngine, voteState) { currentState, voter ->
+            if (voter.isUndercover) {
+                currentState.activePlayers.first { !it.isUndercover }
+            } else {
+                undercover
+            }
+        }
+        assertEquals(GamePhase.FINAL_HANDOFF, finalState.phase)
+
+        val result = gameEngine.submitFinalGuess(
+            gameEngine.finalGuessStarted(finalState),
+            finalState.pair.civilian
+        )
+
+        assertEquals(GamePhase.GAME_OVER, result.phase)
+        assertEquals(Winner.UNDERCOVER, result.winner)
+    }
+
+    @Test
+    fun multipleWhitesEachGetTheirOwnFinalGuessChance() {
+        val gameEngine = engine()
+        // 6 joueurs : 1 Undercover, 2 Whites, 3 civils.
+        val firstVote = reachVote(
+            gameEngine,
+            gameEngine.start(
+                names.take(6),
+                listOf(themes.first()),
+                undercoverCount = 1,
+                whiteCount = 2
+            )
+        )
+        val whites = firstVote.players.filter { it.isWhite }
+        val firstWhite = whites.first()
+
+        val firstResult = castVotes(gameEngine, firstVote) { currentState, voter ->
+            if (voter.id == firstWhite.id) {
+                currentState.activePlayers.first { it.id != voter.id }
+            } else {
+                firstWhite
+            }
+        }
+        assertEquals(GamePhase.FINAL_HANDOFF, firstResult.phase)
+        assertEquals(firstWhite.id, firstResult.activePlayerId)
+
+        // Le premier White rate : la partie continue (civils majoritaires).
+        val wrongGuess = firstResult.finalOptions.first { it != firstResult.pair.civilian }
+        val afterFailure = gameEngine.submitFinalGuess(
+            gameEngine.finalGuessStarted(firstResult),
+            wrongGuess
+        )
+        assertEquals(GamePhase.ROUND_RESULT, afterFailure.phase)
+
+        // Au tour suivant, le second White est éliminé à son tour et gagne
+        // avec sa propre dernière chance.
+        val secondVote = reachVote(gameEngine, gameEngine.nextRound(afterFailure))
+        val secondWhite = secondVote.players.filter { it.isWhite && !it.eliminated }.single()
+        val secondResult = castVotes(gameEngine, secondVote) { currentState, voter ->
+            if (voter.id == secondWhite.id) {
+                currentState.activePlayers.first { it.id != voter.id }
+            } else {
+                secondWhite
+            }
+        }
+        assertEquals(GamePhase.FINAL_HANDOFF, secondResult.phase)
+        assertEquals(secondWhite.id, secondResult.activePlayerId)
+
+        val gameOver = gameEngine.submitFinalGuess(
+            gameEngine.finalGuessStarted(secondResult),
+            secondResult.pair.civilian
+        )
+        assertEquals(GamePhase.GAME_OVER, gameOver.phase)
+        assertEquals(Winner.WHITE, gameOver.winner)
     }
 
     @Test
@@ -432,6 +695,71 @@ class UndercoverGameEngineTest {
             assertEquals(GamePhase.FINAL_HANDOFF, result.phase)
             assertEquals(undercover.id, result.eliminatedPlayerId)
             assertTrue(result.playerById(undercover.id).eliminated)
+        }
+    }
+
+    @Test
+    fun whiteFailedFinalGuessThenLaterVoteEndsGame() {
+        val gameEngine = engine()
+        // 4 joueurs : 1 Undercover, 1 White, 2 civils. Le White rate sa
+        // dernière chance au tour 1 (la partie continue), puis un civil est
+        // éliminé au tour 2 : les Undercovers deviennent majoritaires.
+        val finalState = reachWhiteFinalGuess(gameEngine, names.take(4), whiteCount = 1)
+        val wrongGuess = finalState.finalOptions.first { it != finalState.pair.civilian }
+
+        val afterFailure = gameEngine.submitFinalGuess(
+            gameEngine.finalGuessStarted(finalState),
+            wrongGuess
+        )
+        assertEquals(GamePhase.ROUND_RESULT, afterFailure.phase)
+        assertNull(afterFailure.finalGuess)
+
+        val nextRound = gameEngine.nextRound(afterFailure)
+        assertNull(nextRound.finalGuess)
+
+        val secondVote = reachVote(gameEngine, nextRound)
+        val civilian = secondVote.players.first { !it.isUndercover && !it.isWhite && !it.eliminated }
+        val result = castVotes(gameEngine, secondVote) { currentState, voter ->
+            if (voter.id == civilian.id) {
+                currentState.activePlayers.first { it.id != voter.id }
+            } else {
+                civilian
+            }
+        }
+
+        assertEquals(GamePhase.GAME_OVER, result.phase)
+        assertEquals(Winner.UNDERCOVER, result.winner)
+        // Aucune dernière chance n'a abouti : finalGuess reste null pour
+        // que l'écran de fin n'affiche pas de fausse devinette.
+        assertNull(result.finalGuess)
+    }
+
+    private fun reachWhiteFinalGuess(
+        gameEngine: UndercoverGameEngine,
+        playerNames: List<String>,
+        undercoverCount: Int = 1,
+        whiteCount: Int = 1
+    ): GameState {
+        val voteState = reachVote(
+            gameEngine,
+            gameEngine.start(
+                playerNames,
+                listOf(themes.first()),
+                undercoverCount = undercoverCount,
+                whiteCount = whiteCount
+            )
+        )
+        val white = voteState.players.filter { it.isWhite }.first()
+        return castVotes(gameEngine, voteState) { currentState, voter ->
+            if (voter.id == white.id) {
+                currentState.activePlayers.first { it.id != voter.id }
+            } else {
+                white
+            }
+        }.also { result ->
+            assertEquals(GamePhase.FINAL_HANDOFF, result.phase)
+            assertEquals(white.id, result.eliminatedPlayerId)
+            assertTrue(result.playerById(white.id).eliminated)
         }
     }
 
