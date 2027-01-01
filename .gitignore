@@ -7,3 +7,7 @@ local.properties
 build/
 */build/
 captures/
+
+# Signature release (ne jamais committer)
+*.jks
+*.keystore
