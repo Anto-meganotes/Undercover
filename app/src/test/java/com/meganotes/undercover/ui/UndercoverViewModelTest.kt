@@ -582,6 +582,68 @@ class UndercoverViewModelTest {
         )
     }
 
+    @Test
+    fun memeCountIsCoercedBetweenZeroAndOne() {
+        viewModel.onMemeCountChange(5)
+        assertEquals(1, viewModel.setupUiState.memeCount)
+
+        viewModel.onMemeCountChange(-1)
+        assertEquals(0, viewModel.setupUiState.memeCount)
+    }
+
+    @Test
+    fun gameStartsWithMemeWhenEnabled() {
+        viewModel.onMemeCountChange(1)
+
+        viewModel.startGame()
+
+        assertEquals(1, viewModel.gameState!!.players.count { it.isMeme })
+    }
+
+    @Test
+    fun memeCountIsPersistedAndRestored() {
+        viewModel.onMemeCountChange(1)
+
+        assertEquals(
+            1,
+            savedStateHandle.get<SetupUiState>(UndercoverViewModel.SETUP_STATE_KEY)?.memeCount
+        )
+
+        val restored = UndercoverViewModel(
+            savedStateHandle,
+            UndercoverGameEngine(Random(1))
+        )
+        assertEquals(1, restored.setupUiState.memeCount)
+    }
+
+    @Test
+    fun restoredSetupStateClampsMemeCount() {
+        savedStateHandle[UndercoverViewModel.SETUP_STATE_KEY] = SetupUiState(memeCount = 7)
+
+        val restored = UndercoverViewModel(
+            savedStateHandle,
+            UndercoverGameEngine(Random(1))
+        )
+
+        assertEquals(1, restored.setupUiState.memeCount)
+        // L'état borné est réécrit dans la sauvegarde pour rester synchronisé.
+        assertEquals(
+            restored.setupUiState,
+            savedStateHandle.get<SetupUiState>(UndercoverViewModel.SETUP_STATE_KEY)
+        )
+    }
+
+    @Test
+    fun rematchKeepsMemeEnabled() {
+        viewModel.onMemeCountChange(1)
+        viewModel.startGame()
+        val firstState = viewModel.gameState!!
+
+        viewModel.rematch(firstState)
+
+        assertEquals(1, viewModel.gameState!!.players.count { it.isMeme })
+    }
+
     private fun advanceToClue(): GameState {
         var state = viewModel.gameState!!
         while (state.phase != GamePhase.CLUE) {

@@ -18,6 +18,7 @@ data class SetupUiState(
     val whiteCount: Int = UndercoverGameEngine.DEFAULT_WHITE_COUNT,
     val goddessCount: Int = UndercoverGameEngine.DEFAULT_GODDESS_COUNT,
     val loversCount: Int = UndercoverGameEngine.DEFAULT_LOVERS_COUNT,
+    val memeCount: Int = UndercoverGameEngine.DEFAULT_MEME_COUNT,
     val errorMessage: String? = null
 ) : Serializable {
     companion object {
@@ -122,6 +123,15 @@ class UndercoverViewModel(
         }
     }
 
+    fun onMemeCountChange(count: Int) {
+        updateSetup { current ->
+            current.copy(
+                memeCount = count.coerceIn(0, 1),
+                errorMessage = null
+            )
+        }
+    }
+
     fun toggleTheme(themeId: String) {
         updateSetup { current ->
             val selectedThemes = current.selectedThemeIds.toMutableSet()
@@ -214,7 +224,8 @@ class UndercoverViewModel(
                 undercoverCount = setupUiState.undercoverCount,
                 whiteCount = setupUiState.whiteCount,
                 goddessCount = setupUiState.goddessCount,
-                loversCount = setupUiState.loversCount
+                loversCount = setupUiState.loversCount,
+                memeCount = setupUiState.memeCount
             )
             gameState = newGame
             savedStateHandle[GAME_STATE_KEY] = newGame
@@ -282,10 +293,12 @@ class UndercoverViewModel(
         val clampedWhite = whiteCount.coerceIn(0, maxRoles - clampedUndercover)
         val clampedGoddess = goddessCount.coerceIn(0, 1)
         val clampedLovers = loversCount.coerceIn(0, maxLoversCount(playerNames.size))
+        val clampedMeme = memeCount.coerceIn(0, 1)
         return if (clampedUndercover == undercoverCount &&
             clampedWhite == whiteCount &&
             clampedGoddess == goddessCount &&
-            clampedLovers == loversCount
+            clampedLovers == loversCount &&
+            clampedMeme == memeCount
         ) {
             this
         } else {
@@ -293,7 +306,8 @@ class UndercoverViewModel(
                 undercoverCount = clampedUndercover,
                 whiteCount = clampedWhite,
                 goddessCount = clampedGoddess,
-                loversCount = clampedLovers
+                loversCount = clampedLovers,
+                memeCount = clampedMeme
             )
         }
     }

@@ -170,6 +170,28 @@ class GameStateSerializationTest {
     }
 
     @Test
+    fun setupStateWithMemeCanBeSerialized() {
+        val setup = SetupUiState(memeCount = 1)
+
+        assertEquals(setup, roundTrip(setup))
+    }
+
+    @Test
+    fun gameStateWithMemeCanBeSerialized() {
+        val state = UndercoverGameEngine(Random(7)).start(
+            listOf("Alice", "Bruno", "Chloé", "David"),
+            WordRepository.themes,
+            memeCount = 1
+        )
+        assertEquals(1, state.players.count { it.isMeme })
+
+        val restored = roundTrip(state) as GameState
+
+        assertEquals(state, restored)
+        assertEquals(1, restored.players.count { it.isMeme })
+    }
+
+    @Test
     fun serialVersionUIDsArePinnedToStateSchemaVersion() {
         val classes = listOf(
             WordPair::class.java,

@@ -177,11 +177,13 @@ private fun SetupScreen(
                 whiteCount = state.whiteCount,
                 goddessCount = state.goddessCount,
                 loversCount = state.loversCount,
+                memeCount = state.memeCount,
                 playerCount = state.playerNames.size,
                 onUndercoverChange = viewModel::onUndercoverCountChange,
                 onWhiteChange = viewModel::onWhiteCountChange,
                 onGoddessChange = viewModel::onGoddessCountChange,
-                onLoversChange = viewModel::onLoversCountChange
+                onLoversChange = viewModel::onLoversCountChange,
+                onMemeChange = viewModel::onMemeCountChange
             )
         }
         item {
@@ -358,11 +360,13 @@ private fun RolesCard(
     whiteCount: Int,
     goddessCount: Int,
     loversCount: Int,
+    memeCount: Int,
     playerCount: Int,
     onUndercoverChange: (Int) -> Unit,
     onWhiteChange: (Int) -> Unit,
     onGoddessChange: (Int) -> Unit,
-    onLoversChange: (Int) -> Unit
+    onLoversChange: (Int) -> Unit,
+    onMemeChange: (Int) -> Unit
 ) {
     val maxSpecial = (playerCount - 1).coerceAtLeast(1)
     val maxWhite = (maxSpecial - undercoverCount).coerceAtLeast(0)
@@ -410,6 +414,15 @@ private fun RolesCard(
                 min = 0,
                 max = if (playerCount >= UndercoverGameEngine.MIN_PLAYERS_FOR_LOVERS) 1 else 0,
                 onChange = onLoversChange
+            )
+            RoleStepper(
+                emoji = "🎭",
+                label = "Mr. Meme",
+                description = "Donne son indice en gestes ou mimiques uniquement, sans parler, tout en gardant son mot et son camp.",
+                count = memeCount,
+                min = 0,
+                max = 1,
+                onChange = onMemeChange
             )
             Text(
                 text = "${playerCount - undercoverCount - whiteCount} civils • au moins 1 civil requis" +
@@ -651,6 +664,15 @@ private fun WordRevealScreen(
                 modifier = Modifier.padding(bottom = 20.dp)
             )
         }
+        if (player.isMeme) {
+            Text(
+                text = "🎭 Tu es Mr. Meme : à ton tour d’indice, donne ton indice en gestes ou mimiques uniquement, sans parler.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.primary,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(bottom = 20.dp)
+            )
+        }
         PrimaryButton(label = "J’ai mémorisé mon mot", onClick = onWordHidden)
     }
 }
@@ -681,12 +703,20 @@ private fun ClueScreen(
             modifier = Modifier.padding(vertical = 12.dp)
         )
         Text(
-            text = "Donne un indice à voix haute",
+            text = if (state.activePlayer.isMeme) {
+                "🎭 Donne ton indice en gestes uniquement"
+            } else {
+                "Donne un indice à voix haute"
+            },
             style = MaterialTheme.typography.titleLarge,
             textAlign = TextAlign.Center
         )
         Text(
-            text = "Utilise un mot ou une courte expression. Ne prononce jamais ton mot secret et ne montre pas ton écran.",
+            text = if (state.activePlayer.isMeme) {
+                "Tu es Mr. Meme : mime ton mot sans parler, sans prononcer ton mot secret et sans montrer ton écran. Les autres doivent deviner à tes gestes."
+            } else {
+                "Utilise un mot ou une courte expression. Ne prononce jamais ton mot secret et ne montre pas ton écran."
+            },
             style = MaterialTheme.typography.bodyLarge,
             textAlign = TextAlign.Center,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1062,7 +1092,8 @@ private fun GameOverScreen(
                                     player.isUndercover -> "🕵️ Undercover"
                                     else -> "😇 Civil"
                                 } + (if (player.isGoddess) " ⚖️" else "") +
-                                    (if (player.isLover) " 💕" else ""),
+                                    (if (player.isLover) " 💕" else "") +
+                                    (if (player.isMeme) " 🎭" else ""),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = if (player.isUndercover) {
                                     MaterialTheme.colorScheme.primary
