@@ -175,9 +175,11 @@ private fun SetupScreen(
             RolesCard(
                 undercoverCount = state.undercoverCount,
                 whiteCount = state.whiteCount,
+                goddessCount = state.goddessCount,
                 playerCount = state.playerNames.size,
                 onUndercoverChange = viewModel::onUndercoverCountChange,
-                onWhiteChange = viewModel::onWhiteCountChange
+                onWhiteChange = viewModel::onWhiteCountChange,
+                onGoddessChange = viewModel::onGoddessCountChange
             )
         }
         item {
@@ -352,9 +354,11 @@ private fun RoleStepper(
 private fun RolesCard(
     undercoverCount: Int,
     whiteCount: Int,
+    goddessCount: Int,
     playerCount: Int,
     onUndercoverChange: (Int) -> Unit,
-    onWhiteChange: (Int) -> Unit
+    onWhiteChange: (Int) -> Unit,
+    onGoddessChange: (Int) -> Unit
 ) {
     val maxSpecial = (playerCount - 1).coerceAtLeast(1)
     val maxWhite = (maxSpecial - undercoverCount).coerceAtLeast(0)
@@ -384,6 +388,15 @@ private fun RolesCard(
                 min = 0,
                 max = maxWhite,
                 onChange = onWhiteChange
+            )
+            RoleStepper(
+                emoji = "⚖️",
+                label = "Déesse de la Justice",
+                description = "En cas d’égalité des votes, elle désigne qui est éliminé — même si elle est éliminée.",
+                count = goddessCount,
+                min = 0,
+                max = 1,
+                onChange = onGoddessChange
             )
             Text(
                 text = "${playerCount - undercoverCount - whiteCount} civils • au moins 1 civil requis",
@@ -461,6 +474,27 @@ private fun GameScreen(
         GamePhase.VOTE -> VoteScreen(
             state = state,
             onVote = { suspectId -> viewModel.onVote(state, suspectId) },
+            modifier = modifier
+        )
+        GamePhase.GODDESS_HANDOFF -> {
+            val goddess = state.activePlayer
+            HandoffScreen(
+                emoji = "⚖️",
+                title = "Égalité des votes !",
+                description = buildString {
+                    append("Passe l’appareil à ${goddess.name}, la Déesse de la Justice : elle désigne qui est éliminé.")
+                    if (goddess.eliminated) {
+                        append(" Bien qu’éliminée, elle conserve ce pouvoir.")
+                    }
+                },
+                buttonLabel = "Trancher l’égalité",
+                onContinue = { viewModel.onGoddessVerdictStarted(state) },
+                modifier = modifier
+            )
+        }
+        GamePhase.GODDESS_VERDICT -> GoddessVerdictScreen(
+            state = state,
+            onCondemn = { suspectId -> viewModel.onGoddessCondemn(state, suspectId) },
             modifier = modifier
         )
         GamePhase.ROUND_RESULT -> RoundResultScreen(
@@ -578,6 +612,15 @@ private fun WordRevealScreen(
             textAlign = TextAlign.Center,
             modifier = Modifier.padding(vertical = 20.dp)
         )
+        if (player.isGoddess) {
+            Text(
+                text = "Tu es la Déesse de la Justice : en cas d’égalité des votes, tu désignes qui est éliminé. Ce pouvoir te survit, même éliminée.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.primary,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(bottom = 20.dp)
+            )
+        }
         PrimaryButton(label = "J’ai mémorisé mon mot", onClick = onWordHidden)
     }
 }
@@ -691,6 +734,74 @@ private fun VoteScreen(
         PrimaryButton(
             label = "Confirmer mon vote",
             onClick = { selectedId?.let(onVote) },
+            enabled = selectedId != null
+        )
+    }
+}
+
+@Composable
+private fun GoddessVerdictScreen(
+    state: GameState,
+    onCondemn: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var selectedId by remember(state.activePlayerId) { mutableStateOf<Int?>(null) }
+    ScrollingGameContent(modifier = modifier) {
+        Text(
+            text = "VERDICT DE LA DÉESSE",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary
+        )
+        Text(
+            text = "${state.activePlayer.name}, qui est éliminé ?",
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center
+        )
+        Text(
+            text = "Les votes sont à égalité. Désigne le joueur condamné parmi ceux à égalité.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
+        )
+        state.tieCandidates.forEach { player ->
+            val selected = selectedId == player.id
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { selectedId = player.id },
+                border = if (selected) {
+                    BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+                } else {
+                    null
+                },
+                colors = CardDefaults.cardColors(
+                    containerColor = if (selected) {
+                        MaterialTheme.colorScheme.secondaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant
+                    }
+                )
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RadioButton(
+                        selected = selected,
+                        onClick = { selectedId = player.id }
+                    )
+                    Text(
+                        text = player.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+        PrimaryButton(
+            label = "Condamner ce joueur",
+            onClick = { selectedId?.let(onCondemn) },
             enabled = selectedId != null
         )
     }
@@ -898,7 +1009,7 @@ private fun GameOverScreen(
                                     player.isWhite -> "🤍 Mister White"
                                     player.isUndercover -> "🕵️ Undercover"
                                     else -> "😇 Civil"
-                                },
+                                } + if (player.isGoddess) " ⚖️" else "",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = if (player.isUndercover) {
                                     MaterialTheme.colorScheme.primary
