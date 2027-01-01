@@ -10,7 +10,8 @@ class UndercoverGameEngine(
         themes: List<WordTheme>,
         previousState: GameState? = null,
         undercoverCount: Int = DEFAULT_UNDERCOVER_COUNT,
-        whiteCount: Int = DEFAULT_WHITE_COUNT
+        whiteCount: Int = DEFAULT_WHITE_COUNT,
+        goddessCount: Int = DEFAULT_GODDESS_COUNT
     ): GameState {
         val names = playerNames.map { it.trim() }
         require(names.size in MIN_PLAYERS..MAX_PLAYERS) {
@@ -33,6 +34,9 @@ class UndercoverGameEngine(
         }
         require(whiteCount >= 0) {
             "Le nombre de Mister White ne peut pas être négatif."
+        }
+        require(goddessCount in 0..1) {
+            "La Déesse de la Justice est un rôle unique (0 ou 1)."
         }
         require(undercoverCount + whiteCount < names.size) {
             "Il doit rester au moins un civil (${names.size} joueurs, ${undercoverCount + whiteCount} rôles spéciaux)."
@@ -85,6 +89,10 @@ class UndercoverGameEngine(
         }
         val remainingIndices = shuffledIndices.filterNot { it in undercoverIds }
         val whiteIds = remainingIndices.take(whiteCount).toSet()
+        // La Déesse de la Justice est un pouvoir confié à l'un des joueurs,
+        // quel que soit son rôle (civil, Undercover ou Mister White) : elle
+        // conserve son mot et son camp.
+        val goddessId = if (goddessCount == 1) names.indices.random(random) else null
         val players = names.mapIndexed { index, name ->
             val isUndercover = index in undercoverIds
             val isWhite = index in whiteIds
@@ -97,7 +105,8 @@ class UndercoverGameEngine(
                     else -> pair.civilian
                 },
                 isUndercover = isUndercover,
-                isWhite = isWhite
+                isWhite = isWhite,
+                isGoddess = index == goddessId
             )
         }
 
@@ -114,6 +123,7 @@ class UndercoverGameEngine(
     fun concealPrivateScreen(state: GameState): GameState = when (state.phase) {
         GamePhase.WORD_REVEAL -> state.copy(phase = GamePhase.WORD_HANDOFF)
         GamePhase.VOTE -> state.copy(phase = GamePhase.VOTE_HANDOFF)
+        GamePhase.GODDESS_VERDICT -> state.copy(phase = GamePhase.GODDESS_HANDOFF)
         GamePhase.FINAL_GUESS -> state.copy(phase = GamePhase.FINAL_HANDOFF)
         else -> state
     }
@@ -177,6 +187,21 @@ class UndercoverGameEngine(
                 votes = votes
             )
         }
+    }
+
+    fun goddessVerdictStarted(state: GameState): GameState {
+        requirePhase(state, GamePhase.GODDESS_HANDOFF)
+        return state.copy(phase = GamePhase.GODDESS_VERDICT)
+    }
+
+    fun goddessCondemn(state: GameState, suspectId: Int): GameState {
+        requirePhase(state, GamePhase.GODDESS_VERDICT)
+        // La Déesse peut se désigner elle-même si elle fait partie de
+        // l'égalité : seul le statut de candidat compte.
+        require(state.tieCandidates.any { it.id == suspectId }) {
+            "La Déesse ne peut désigner que l'un des joueurs à égalité."
+        }
+        return applyElimination(state, suspectId)
     }
 
     fun nextRound(state: GameState): GameState {
@@ -261,15 +286,36 @@ class UndercoverGameEngine(
         val leaders = counts.filterValues { it == maxVotes }.keys
 
         if (leaders.size > 1) {
-            return state.copy(
-                phase = GamePhase.ROUND_RESULT,
-                activePlayerId = firstActivePlayerId(state.players),
-                eliminatedPlayerId = null,
-                voteTie = true
-            )
+            val goddess = state.players.firstOrNull { it.isGoddess }
+            return if (goddess != null) {
+                // La Déesse de la Justice tranche l'égalité à la place d'une
+                // nouvelle manche, même si elle est elle-même éliminée : elle
+                // désigne le condamné parmi les joueurs à égalité.
+                state.copy(
+                    phase = GamePhase.GODDESS_HANDOFF,
+                    activePlayerId = goddess.id,
+                    eliminatedPlayerId = null,
+                    voteTie = true
+                )
+            } else {
+                state.copy(
+                    phase = GamePhase.ROUND_RESULT,
+                    activePlayerId = firstActivePlayerId(state.players),
+                    eliminatedPlayerId = null,
+                    voteTie = true
+                )
+            }
         }
 
-        val eliminatedId = leaders.single()
+        return applyElimination(state, leaders.single())
+    }
+
+    /**
+     * Élimine le joueur désigné et enchaîne sur la phase appropriée : dernière
+     * chance d'un Mister White ou du dernier Undercover, victoire si les
+     * civils ne sont plus majoritaires, sinon résultat de manche.
+     */
+    private fun applyElimination(state: GameState, eliminatedId: Int): GameState {
         val players = state.players.map { player ->
             if (player.id == eliminatedId) player.copy(eliminated = true) else player
         }
@@ -342,6 +388,7 @@ class UndercoverGameEngine(
         const val FINAL_OPTIONS_COUNT = 4
         const val DEFAULT_UNDERCOVER_COUNT = 1
         const val DEFAULT_WHITE_COUNT = 0
+        const val DEFAULT_GODDESS_COUNT = 0
         const val WHITE_WORD = "???"
     }
 }

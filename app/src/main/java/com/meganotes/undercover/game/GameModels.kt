@@ -10,7 +10,7 @@ import java.io.Serializable
  * BadParcelableException sur Android) puis invalidés au lieu d'être lus
  * silencieusement.
  */
-internal const val STATE_SERIAL_VERSION: Long = 2L
+internal const val STATE_SERIAL_VERSION: Long = 3L
 
 data class WordPair(
     val civilian: String,
@@ -38,6 +38,7 @@ data class Player(
     val word: String,
     val isUndercover: Boolean,
     val isWhite: Boolean = false,
+    val isGoddess: Boolean = false,
     val eliminated: Boolean = false
 ) : Serializable {
     companion object {
@@ -51,6 +52,10 @@ enum class GamePhase {
     CLUE,
     VOTE_HANDOFF,
     VOTE,
+    // Pendant ces deux phases, activePlayerId désigne la Déesse de la
+    // Justice, y compris si elle est éliminée : son pouvoir lui survit.
+    GODDESS_HANDOFF,
+    GODDESS_VERDICT,
     ROUND_RESULT,
     FINAL_HANDOFF,
     FINAL_GUESS,
@@ -82,6 +87,18 @@ data class GameState(
 
     val activePlayers: List<Player>
         get() = players.filterNot { it.eliminated }
+
+    /**
+     * Joueurs à égalité en tête des votes, parmi lesquels la Déesse de la
+     * Justice désigne le condamné (phases GODDESS_HANDOFF / GODDESS_VERDICT).
+     * Vide quand les votes ne désignent pas d'égalité en tête.
+     */
+    val tieCandidates: List<Player>
+        get() {
+            val counts = votes.values.groupingBy { it }.eachCount()
+            val maxVotes = counts.values.maxOrNull() ?: return emptyList()
+            return players.filter { counts[it.id] == maxVotes }
+        }
 
     fun playerById(id: Int): Player = players.first { it.id == id }
 

@@ -679,6 +679,229 @@ class UndercoverGameEngineTest {
         assertEquals(undercovers.last().id, secondResult.eliminatedPlayerId)
     }
 
+    @Test
+    fun startAssignsGoddessWhenEnabled() {
+        val state = engine().start(
+            names.take(6),
+            listOf(themes.first()),
+            goddessCount = 1
+        )
+
+        assertEquals(1, state.players.count { it.isGoddess })
+        // La Déesse conserve le mot de son camp, quel que soit son rôle.
+        state.players.forEach { player ->
+            val expectedWord = when {
+                player.isUndercover -> state.pair.undercover
+                player.isWhite -> UndercoverGameEngine.WHITE_WORD
+                else -> state.pair.civilian
+            }
+            assertEquals(expectedWord, player.word)
+        }
+    }
+
+    @Test
+    fun startWithoutGoddessAssignsNone() {
+        val state = engine().start(names.take(4), listOf(themes.first()))
+
+        assertEquals(0, state.players.count { it.isGoddess })
+    }
+
+    @Test
+    fun startRejectsInvalidGoddessCount() {
+        val gameEngine = engine()
+
+        assertThrows(IllegalArgumentException::class.java) {
+            gameEngine.start(names.take(4), listOf(themes.first()), goddessCount = -1)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            gameEngine.start(names.take(4), listOf(themes.first()), goddessCount = 2)
+        }
+    }
+
+    @Test
+    fun tiedVoteWithGoddessGoesToGoddessHandoff() {
+        val gameEngine = engine()
+        val voteState = reachVote(
+            gameEngine,
+            gameEngine.start(names.take(4), listOf(themes.first()), goddessCount = 1)
+        )
+        val goddess = voteState.players.single { it.isGoddess }
+
+        val result = castCyclicVotes(gameEngine, voteState)
+
+        assertEquals(GamePhase.GODDESS_HANDOFF, result.phase)
+        assertEquals(goddess.id, result.activePlayerId)
+        assertTrue(result.voteTie)
+        assertNull(result.eliminatedPlayerId)
+        assertTrue(result.players.none { it.eliminated })
+        // Chacun a reçu une voix : les quatre joueurs sont à égalité.
+        assertEquals(4, result.tieCandidates.size)
+    }
+
+    @Test
+    fun goddessCondemnsOneOfTheTiedPlayers() {
+        val gameEngine = engine()
+        val voteState = reachVote(
+            gameEngine,
+            gameEngine.start(names.take(4), listOf(themes.first()), goddessCount = 1)
+        )
+        val handoffState = castCyclicVotes(gameEngine, voteState)
+        val verdictState = gameEngine.goddessVerdictStarted(handoffState)
+        assertEquals(GamePhase.GODDESS_VERDICT, verdictState.phase)
+
+        // 4 joueurs, 1 Undercover : condamner un civil laisse les civils
+        // majoritaires (2 contre 1).
+        val target = verdictState.tieCandidates.first { !it.isUndercover && !it.isWhite }
+        val result = gameEngine.goddessCondemn(verdictState, target.id)
+
+        assertEquals(GamePhase.ROUND_RESULT, result.phase)
+        assertEquals(target.id, result.eliminatedPlayerId)
+        assertTrue(result.playerById(target.id).eliminated)
+        assertFalse(result.voteTie)
+        assertNull(result.winner)
+    }
+
+    @Test
+    fun goddessCannotCondemnAPlayerOutsideTheTie() {
+        val gameEngine = engine()
+        val voteState = reachVote(
+            gameEngine,
+            gameEngine.start(names.take(5), listOf(themes.first()), goddessCount = 1)
+        )
+        // Joueurs 0 et 1 à égalité avec 2 voix chacun, joueur 2 avec 1 voix,
+        // joueurs 3 et 4 sans voix.
+        val suspectByVoter = mapOf(0 to 1, 1 to 0, 2 to 0, 3 to 1, 4 to 2)
+        val handoffState = castVotes(gameEngine, voteState) { currentState, voter ->
+            currentState.playerById(suspectByVoter.getValue(voter.id))
+        }
+        assertEquals(GamePhase.GODDESS_HANDOFF, handoffState.phase)
+
+        val verdictState = gameEngine.goddessVerdictStarted(handoffState)
+        assertEquals(setOf(0, 1), verdictState.tieCandidates.map { it.id }.toSet())
+
+        assertThrows(IllegalArgumentException::class.java) {
+            gameEngine.goddessCondemn(verdictState, 3)
+        }
+    }
+
+    @Test
+    fun goddessCondemnationOfWhiteTriggersFinalGuess() {
+        val gameEngine = engine()
+        val voteState = reachVote(
+            gameEngine,
+            gameEngine.start(
+                names.take(5),
+                listOf(themes.first()),
+                whiteCount = 1,
+                goddessCount = 1
+            )
+        )
+        val white = voteState.players.single { it.isWhite }
+        val other = voteState.players.first { it.id != white.id }
+        val rest = voteState.players.filter { it.id != white.id && it.id != other.id }
+        // Égalité entre le White et un autre joueur : 2 voix chacun.
+        val suspectByVoter = mapOf(
+            white.id to other.id,
+            other.id to white.id,
+            rest[0].id to white.id,
+            rest[1].id to other.id,
+            rest[2].id to rest[0].id
+        )
+        val handoffState = castVotes(gameEngine, voteState) { currentState, voter ->
+            currentState.playerById(suspectByVoter.getValue(voter.id))
+        }
+        assertEquals(GamePhase.GODDESS_HANDOFF, handoffState.phase)
+
+        val verdictState = gameEngine.goddessVerdictStarted(handoffState)
+        val result = gameEngine.goddessCondemn(verdictState, white.id)
+
+        assertEquals(GamePhase.FINAL_HANDOFF, result.phase)
+        assertEquals(white.id, result.activePlayerId)
+        assertEquals(white.id, result.eliminatedPlayerId)
+        assertTrue(result.playerById(white.id).eliminated)
+    }
+
+    @Test
+    fun goddessCondemnationCanEndTheGame() {
+        val gameEngine = engine()
+        // 3 joueurs : 1 Undercover, 2 civils. Égalité à trois ; la Déesse
+        // condamne un civil et les Undercovers deviennent majoritaires.
+        val voteState = reachVote(
+            gameEngine,
+            gameEngine.start(names.take(3), listOf(themes.first()), goddessCount = 1)
+        )
+        val handoffState = castCyclicVotes(gameEngine, voteState)
+        assertEquals(GamePhase.GODDESS_HANDOFF, handoffState.phase)
+
+        val verdictState = gameEngine.goddessVerdictStarted(handoffState)
+        val target = verdictState.tieCandidates.first { !it.isUndercover && !it.isWhite }
+        val result = gameEngine.goddessCondemn(verdictState, target.id)
+
+        assertEquals(GamePhase.GAME_OVER, result.phase)
+        assertEquals(Winner.UNDERCOVER, result.winner)
+        assertTrue(result.playerById(target.id).eliminated)
+    }
+
+    @Test
+    fun eliminatedGoddessKeepsHerPower() {
+        val gameEngine = engine()
+        // 6 joueurs, 2 Undercovers : éliminer la Déesse au premier tour laisse
+        // toujours les civils majoritaires, quel que soit son camp.
+        val firstVote = reachVote(
+            gameEngine,
+            gameEngine.start(
+                names.take(6),
+                listOf(themes.first()),
+                undercoverCount = 2,
+                goddessCount = 1
+            )
+        )
+        val goddess = firstVote.players.single { it.isGoddess }
+
+        // Tout le monde vote contre la Déesse, qui vote pour un autre joueur.
+        val firstResult = castVotes(gameEngine, firstVote) { currentState, voter ->
+            if (voter.id == goddess.id) {
+                currentState.activePlayers.first { it.id != voter.id }
+            } else {
+                goddess
+            }
+        }
+        assertEquals(GamePhase.ROUND_RESULT, firstResult.phase)
+        assertTrue(firstResult.playerById(goddess.id).eliminated)
+
+        // Au tour suivant, une égalité redonne la parole à la Déesse éliminée.
+        val secondVote = reachVote(gameEngine, gameEngine.nextRound(firstResult))
+        val handoffState = castCyclicVotes(gameEngine, secondVote)
+        assertEquals(GamePhase.GODDESS_HANDOFF, handoffState.phase)
+        assertEquals(goddess.id, handoffState.activePlayerId)
+        assertTrue(handoffState.playerById(goddess.id).eliminated)
+
+        val verdictState = gameEngine.goddessVerdictStarted(handoffState)
+        val target = verdictState.tieCandidates.first { !it.isUndercover && !it.isWhite }
+        val result = gameEngine.goddessCondemn(verdictState, target.id)
+
+        assertTrue(result.playerById(target.id).eliminated)
+        assertEquals(target.id, result.eliminatedPlayerId)
+        assertFalse(result.voteTie)
+    }
+
+    @Test
+    fun goddessVerdictCanBeConcealedWithoutLosingGoddess() {
+        val gameEngine = engine()
+        val voteState = reachVote(
+            gameEngine,
+            gameEngine.start(names.take(4), listOf(themes.first()), goddessCount = 1)
+        )
+        val handoffState = castCyclicVotes(gameEngine, voteState)
+        val verdictState = gameEngine.goddessVerdictStarted(handoffState)
+
+        val concealedState = gameEngine.concealPrivateScreen(verdictState)
+
+        assertEquals(GamePhase.GODDESS_HANDOFF, concealedState.phase)
+        assertEquals(handoffState.activePlayerId, concealedState.activePlayerId)
+        assertEquals(verdictState.votes, concealedState.votes)
+    }
+
     private fun reachFinalGuess(
         gameEngine: UndercoverGameEngine,
         playerNames: List<String>
@@ -795,6 +1018,15 @@ class UndercoverGameEngineTest {
             }
         }
         return state
+    }
+
+    private fun castCyclicVotes(
+        gameEngine: UndercoverGameEngine,
+        initialState: GameState
+    ): GameState = castVotes(gameEngine, initialState) { currentState, voter ->
+        val activePlayers = currentState.activePlayers
+        val voterIndex = activePlayers.indexOfFirst { it.id == voter.id }
+        activePlayers[(voterIndex + 1) % activePlayers.size]
     }
 
     private fun engine() = UndercoverGameEngine(Random(42))

@@ -16,6 +16,7 @@ data class SetupUiState(
     val selectedThemeIds: Set<String> = WordRepository.themes.map { it.id }.toSet(),
     val undercoverCount: Int = UndercoverGameEngine.DEFAULT_UNDERCOVER_COUNT,
     val whiteCount: Int = UndercoverGameEngine.DEFAULT_WHITE_COUNT,
+    val goddessCount: Int = UndercoverGameEngine.DEFAULT_GODDESS_COUNT,
     val errorMessage: String? = null
 ) : Serializable {
     companion object {
@@ -102,6 +103,15 @@ class UndercoverViewModel(
         }
     }
 
+    fun onGoddessCountChange(count: Int) {
+        updateSetup { current ->
+            current.copy(
+                goddessCount = count.coerceIn(0, 1),
+                errorMessage = null
+            )
+        }
+    }
+
     fun toggleTheme(themeId: String) {
         updateSetup { current ->
             val selectedThemes = current.selectedThemeIds.toMutableSet()
@@ -163,6 +173,12 @@ class UndercoverViewModel(
     fun onVote(expectedState: GameState, suspectId: Int) =
         updateGame(expectedState) { engine.vote(it, suspectId) }
 
+    fun onGoddessVerdictStarted(expectedState: GameState) =
+        updateGame(expectedState) { engine.goddessVerdictStarted(it) }
+
+    fun onGoddessCondemn(expectedState: GameState, suspectId: Int) =
+        updateGame(expectedState) { engine.goddessCondemn(it, suspectId) }
+
     fun onNextRound(expectedState: GameState) =
         updateGame(expectedState) { engine.nextRound(it) }
 
@@ -186,7 +202,8 @@ class UndercoverViewModel(
                 themes,
                 previousState,
                 undercoverCount = setupUiState.undercoverCount,
-                whiteCount = setupUiState.whiteCount
+                whiteCount = setupUiState.whiteCount,
+                goddessCount = setupUiState.goddessCount
             )
             gameState = newGame
             savedStateHandle[GAME_STATE_KEY] = newGame
@@ -248,10 +265,18 @@ class UndercoverViewModel(
         val maxRoles = maxSpecialRoles(playerNames.size)
         val clampedUndercover = undercoverCount.coerceIn(1, maxRoles)
         val clampedWhite = whiteCount.coerceIn(0, maxRoles - clampedUndercover)
-        return if (clampedUndercover == undercoverCount && clampedWhite == whiteCount) {
+        val clampedGoddess = goddessCount.coerceIn(0, 1)
+        return if (clampedUndercover == undercoverCount &&
+            clampedWhite == whiteCount &&
+            clampedGoddess == goddessCount
+        ) {
             this
         } else {
-            copy(undercoverCount = clampedUndercover, whiteCount = clampedWhite)
+            copy(
+                undercoverCount = clampedUndercover,
+                whiteCount = clampedWhite,
+                goddessCount = clampedGoddess
+            )
         }
     }
 
