@@ -10,7 +10,7 @@ import java.io.Serializable
  * BadParcelableException sur Android) puis invalidés au lieu d'être lus
  * silencieusement.
  */
-internal const val STATE_SERIAL_VERSION: Long = 3L
+internal const val STATE_SERIAL_VERSION: Long = 4L
 
 data class WordPair(
     val civilian: String,
@@ -39,6 +39,7 @@ data class Player(
     val isUndercover: Boolean,
     val isWhite: Boolean = false,
     val isGoddess: Boolean = false,
+    val isLover: Boolean = false,
     val eliminated: Boolean = false
 ) : Serializable {
     companion object {
@@ -78,6 +79,12 @@ data class GameState(
     val round: Int = 1,
     val votes: Map<Int, Int> = emptyMap(),
     val eliminatedPlayerId: Int? = null,
+    /**
+     * Partenaire amoureux éliminé en chaîne lors de la dernière élimination
+     * (règle des Amoureux) : non nul, le lien des deux amoureux est révélé
+     * sur l'écran de résultat. Réinitialisé à chaque nouvelle manche.
+     */
+    val eliminatedLoverId: Int? = null,
     val voteTie: Boolean = false,
     val winner: Winner? = null,
     val finalGuess: String? = null

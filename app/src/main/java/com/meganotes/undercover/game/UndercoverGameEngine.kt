@@ -11,7 +11,8 @@ class UndercoverGameEngine(
         previousState: GameState? = null,
         undercoverCount: Int = DEFAULT_UNDERCOVER_COUNT,
         whiteCount: Int = DEFAULT_WHITE_COUNT,
-        goddessCount: Int = DEFAULT_GODDESS_COUNT
+        goddessCount: Int = DEFAULT_GODDESS_COUNT,
+        loversCount: Int = DEFAULT_LOVERS_COUNT
     ): GameState {
         val names = playerNames.map { it.trim() }
         require(names.size in MIN_PLAYERS..MAX_PLAYERS) {
@@ -37,6 +38,12 @@ class UndercoverGameEngine(
         }
         require(goddessCount in 0..1) {
             "La Déesse de la Justice est un rôle unique (0 ou 1)."
+        }
+        require(loversCount in 0..1) {
+            "Les Amoureux sont un rôle unique (0 ou 1) : il désigne toujours deux joueurs."
+        }
+        require(loversCount == 0 || names.size >= MIN_PLAYERS_FOR_LOVERS) {
+            "Les Amoureux nécessitent au moins $MIN_PLAYERS_FOR_LOVERS joueurs."
         }
         require(undercoverCount + whiteCount < names.size) {
             "Il doit rester au moins un civil (${names.size} joueurs, ${undercoverCount + whiteCount} rôles spéciaux)."
@@ -93,6 +100,16 @@ class UndercoverGameEngine(
         // quel que soit son rôle (civil, Undercover ou Mister White) : elle
         // conserve son mot et son camp.
         val goddessId = if (goddessCount == 1) names.indices.random(random) else null
+        // Les Amoureux : exactement deux joueurs tirés au sort, quel que soit
+        // leur camp (civil, Undercover ou Mister White). Chacun conserve son
+        // mot et son rôle ; seul le lien les unit. Le tirage utilise une
+        // permutation dédiée pour rester indépendant de l'attribution des
+        // camps (shuffledIndices sert déjà aux Undercovers et aux Whites).
+        val loverIds = if (loversCount == 1) {
+            names.indices.shuffled(random).take(2).toSet()
+        } else {
+            emptySet()
+        }
         val players = names.mapIndexed { index, name ->
             val isUndercover = index in undercoverIds
             val isWhite = index in whiteIds
@@ -106,7 +123,8 @@ class UndercoverGameEngine(
                 },
                 isUndercover = isUndercover,
                 isWhite = isWhite,
-                isGoddess = index == goddessId
+                isGoddess = index == goddessId,
+                isLover = index in loverIds
             )
         }
 
@@ -212,6 +230,7 @@ class UndercoverGameEngine(
             round = state.round + 1,
             votes = emptyMap(),
             eliminatedPlayerId = null,
+            eliminatedLoverId = null,
             voteTie = false
         )
     }
@@ -259,7 +278,21 @@ class UndercoverGameEngine(
         val remainingCivilians = state.players.count {
             !it.eliminated && !it.isUndercover && !it.isWhite
         }
-        return if (remainingCivilians <= remainingUndercover) {
+        return if (remainingUndercover == 0) {
+            // Plus aucun Undercover en jeu (le lien amoureux a pu emporter le
+            // dernier pendant que ce White attendait sa dernière chance) : la
+            // partie ne peut pas continuer sur un résultat de manche.
+            val winner = if (hasSurvivingWhite(state.players)) {
+                Winner.WHITE
+            } else {
+                Winner.CIVILIANS
+            }
+            state.copy(
+                phase = GamePhase.GAME_OVER,
+                winner = winner,
+                finalGuess = guess
+            )
+        } else if (remainingCivilians <= remainingUndercover) {
             val winner = if (hasSurvivingWhite(state.players)) {
                 Winner.WHITE
             } else {
@@ -314,12 +347,32 @@ class UndercoverGameEngine(
      * Élimine le joueur désigné et enchaîne sur la phase appropriée : dernière
      * chance d'un Mister White ou du dernier Undercover, victoire si les
      * civils ne sont plus majoritaires, sinon résultat de manche.
+     *
+     * Règle des Amoureux : si le joueur éliminé est amoureux, son partenaire
+     * est éliminé automatiquement dans la foulée et leur lien est révélé
+     * (eliminatedLoverId). Le partenaire emporté par ce lien n'a pas de
+     * dernière chance : seule la victime du vote (ou de la Déesse) en
+     * bénéficie. Si ce lien emporte le dernier Undercover, la partie s'arrête
+     * aussitôt (victoire des civils, ou d'un Mister White survivant).
      */
     private fun applyElimination(state: GameState, eliminatedId: Int): GameState {
-        val players = state.players.map { player ->
+        var players = state.players.map { player ->
             if (player.id == eliminatedId) player.copy(eliminated = true) else player
         }
         val eliminatedPlayer = players.first { it.id == eliminatedId }
+
+        var eliminatedLoverId: Int? = null
+        if (eliminatedPlayer.isLover) {
+            val partner = players.firstOrNull {
+                it.isLover && it.id != eliminatedId && !it.eliminated
+            }
+            if (partner != null) {
+                players = players.map {
+                    if (it.id == partner.id) it.copy(eliminated = true) else it
+                }
+                eliminatedLoverId = partner.id
+            }
+        }
 
         // Un Mister White éliminé a sa dernière chance de deviner le mot des
         // civils, comme l'Undercover (voir submitFinalGuess).
@@ -329,6 +382,7 @@ class UndercoverGameEngine(
                 players = players,
                 activePlayerId = eliminatedId,
                 eliminatedPlayerId = eliminatedId,
+                eliminatedLoverId = eliminatedLoverId,
                 voteTie = false
             )
         }
@@ -340,6 +394,7 @@ class UndercoverGameEngine(
                 players = players,
                 activePlayerId = eliminatedId,
                 eliminatedPlayerId = eliminatedId,
+                eliminatedLoverId = eliminatedLoverId,
                 voteTie = false
             )
         }
@@ -349,10 +404,16 @@ class UndercoverGameEngine(
             players = players,
             activePlayerId = firstActivePlayerId(players),
             eliminatedPlayerId = eliminatedId,
+            eliminatedLoverId = eliminatedLoverId,
             voteTie = false
         )
 
-        return if (remainingCivilians <= remainingUndercover) {
+        return if (remainingUndercover == 0) {
+            // Le lien amoureux a emporté le dernier Undercover : plus aucun
+            // infiltré en jeu, la partie ne peut pas continuer.
+            val winner = if (hasSurvivingWhite(players)) Winner.WHITE else Winner.CIVILIANS
+            result.copy(phase = GamePhase.GAME_OVER, winner = winner)
+        } else if (remainingCivilians <= remainingUndercover) {
             // Les civils ne sont plus majoritaires : les Undercovers l'emportent,
             // sauf si un Mister White est encore en jeu — il gagne par survie.
             val winner = if (hasSurvivingWhite(players)) Winner.WHITE else Winner.UNDERCOVER
@@ -389,6 +450,8 @@ class UndercoverGameEngine(
         const val DEFAULT_UNDERCOVER_COUNT = 1
         const val DEFAULT_WHITE_COUNT = 0
         const val DEFAULT_GODDESS_COUNT = 0
+        const val DEFAULT_LOVERS_COUNT = 0
+        const val MIN_PLAYERS_FOR_LOVERS = 5
         const val WHITE_WORD = "???"
     }
 }

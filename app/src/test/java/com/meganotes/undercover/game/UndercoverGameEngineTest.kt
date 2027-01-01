@@ -1029,5 +1029,352 @@ class UndercoverGameEngineTest {
         activePlayers[(voterIndex + 1) % activePlayers.size]
     }
 
+    @Test
+    fun startAssignsTwoLoversWhenEnabled() {
+        val state = engine().start(
+            names.take(6),
+            listOf(themes.first()),
+            loversCount = 1
+        )
+
+        assertEquals(2, state.players.count { it.isLover })
+        // Les amoureux conservent le mot et le camp de leur rôle.
+        state.players.forEach { player ->
+            val expectedWord = when {
+                player.isUndercover -> state.pair.undercover
+                player.isWhite -> UndercoverGameEngine.WHITE_WORD
+                else -> state.pair.civilian
+            }
+            assertEquals(expectedWord, player.word)
+        }
+    }
+
+    @Test
+    fun startWithoutLoversAssignsNone() {
+        val state = engine().start(names.take(6), listOf(themes.first()))
+
+        assertEquals(0, state.players.count { it.isLover })
+    }
+
+    @Test
+    fun startRejectsInvalidLoversCount() {
+        val gameEngine = engine()
+
+        assertThrows(IllegalArgumentException::class.java) {
+            gameEngine.start(names.take(6), listOf(themes.first()), loversCount = -1)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            gameEngine.start(names.take(6), listOf(themes.first()), loversCount = 2)
+        }
+    }
+
+    @Test
+    fun startRejectsLoversBelowFivePlayers() {
+        val gameEngine = engine()
+
+        assertThrows(IllegalArgumentException::class.java) {
+            gameEngine.start(names.take(4), listOf(themes.first()), loversCount = 1)
+        }
+        // À 5 joueurs, le rôle est accepté.
+        val state = gameEngine.start(names.take(5), listOf(themes.first()), loversCount = 1)
+        assertEquals(2, state.players.count { it.isLover })
+    }
+
+    @Test
+    fun loversCanComeFromAnyTeam() {
+        // Sur plusieurs graines, le tirage doit parfois unir un Undercover et
+        // parfois un Mister White : le lien amoureux ne dépend pas du camp.
+        var seenUndercoverLover = false
+        var seenWhiteLover = false
+        for (seed in 1..200) {
+            val state = UndercoverGameEngine(Random(seed)).start(
+                names.take(6),
+                listOf(themes.first()),
+                undercoverCount = 1,
+                whiteCount = 1,
+                loversCount = 1
+            )
+            val lovers = state.players.filter { it.isLover }
+            assertEquals(2, lovers.size)
+            if (lovers.any { it.isUndercover }) seenUndercoverLover = true
+            if (lovers.any { it.isWhite }) seenWhiteLover = true
+        }
+        assertTrue(seenUndercoverLover)
+        assertTrue(seenWhiteLover)
+    }
+
+    @Test
+    fun eliminationOfLoverAlsoEliminatesPartner() {
+        // Deux amoureux civils (6 joueurs, 1 Undercover) : le vote emporte les
+        // deux, et les civils restent majoritaires (3 contre 1).
+        val (gameEngine, initial) = startWithLovers { state ->
+            state.players.filter { it.isLover }.all { !it.isUndercover && !it.isWhite }
+        }
+        val voteState = reachVote(gameEngine, initial)
+        val lovers = voteState.players.filter { it.isLover }
+        val target = lovers.first()
+        val partner = lovers.last()
+
+        val result = castVotes(gameEngine, voteState) { currentState, voter ->
+            if (voter.id == target.id) {
+                currentState.activePlayers.first { it.id != voter.id }
+            } else {
+                target
+            }
+        }
+
+        assertEquals(GamePhase.ROUND_RESULT, result.phase)
+        assertEquals(target.id, result.eliminatedPlayerId)
+        assertEquals(partner.id, result.eliminatedLoverId)
+        assertTrue(result.playerById(target.id).eliminated)
+        assertTrue(result.playerById(partner.id).eliminated)
+        assertEquals(4, result.activePlayers.size)
+
+        // La révélation ne survit pas à la manche suivante, mais les deux
+        // amoureux restent éliminés.
+        val nextRound = gameEngine.nextRound(result)
+        assertNull(nextRound.eliminatedLoverId)
+        assertTrue(nextRound.playerById(target.id).eliminated)
+        assertTrue(nextRound.playerById(partner.id).eliminated)
+    }
+
+    @Test
+    fun eliminationOfNonLoverKeepsLoversLinkSecret() {
+        val (gameEngine, initial) = startWithLovers { state ->
+            state.players.filter { it.isLover }.all { !it.isUndercover && !it.isWhite }
+        }
+        val voteState = reachVote(gameEngine, initial)
+        val target = voteState.players.first { !it.isLover && !it.isUndercover && !it.isWhite }
+
+        val result = castVotes(gameEngine, voteState) { currentState, voter ->
+            if (voter.id == target.id) {
+                currentState.activePlayers.first { it.id != voter.id }
+            } else {
+                target
+            }
+        }
+
+        assertEquals(GamePhase.ROUND_RESULT, result.phase)
+        assertNull(result.eliminatedLoverId)
+        assertEquals(2, result.players.count { it.isLover && !it.eliminated })
+    }
+
+    @Test
+    fun chainEliminationOfLastUndercoverEndsGame() {
+        // Amoureux civils + unique Undercover : éliminer le civil emporte
+        // l'Undercover par le lien ; plus aucun infiltré, les civils gagnent.
+        val (gameEngine, initial) = startWithLovers { state ->
+            val lovers = state.players.filter { it.isLover }
+            lovers.count { it.isUndercover } == 1 &&
+                lovers.count { !it.isUndercover && !it.isWhite } == 1
+        }
+        val voteState = reachVote(gameEngine, initial)
+        val civilianLover = voteState.players.first { it.isLover && !it.isUndercover && !it.isWhite }
+        val undercoverLover = voteState.players.first { it.isLover && it.isUndercover }
+
+        val result = castVotes(gameEngine, voteState) { currentState, voter ->
+            if (voter.id == civilianLover.id) {
+                currentState.activePlayers.first { it.id != voter.id }
+            } else {
+                civilianLover
+            }
+        }
+
+        assertEquals(GamePhase.GAME_OVER, result.phase)
+        assertEquals(Winner.CIVILIANS, result.winner)
+        assertEquals(civilianLover.id, result.eliminatedPlayerId)
+        assertEquals(undercoverLover.id, result.eliminatedLoverId)
+        assertTrue(result.playerById(undercoverLover.id).eliminated)
+    }
+
+    @Test
+    fun votedWhiteLoverKeepsFinalGuessWhilePartnerIsEliminated() {
+        // Amoureux Mister White + civil : le White voté garde sa dernière
+        // chance, son partenaire est éliminé en chaîne dès le vote.
+        val (gameEngine, initial) = startWithLovers(whiteCount = 1) { state ->
+            val lovers = state.players.filter { it.isLover }
+            lovers.count { it.isWhite } == 1 &&
+                lovers.count { !it.isUndercover && !it.isWhite } == 1
+        }
+        val voteState = reachVote(gameEngine, initial)
+        val whiteLover = voteState.players.first { it.isLover && it.isWhite }
+        val partner = voteState.players.first { it.isLover && !it.isWhite }
+
+        val result = castVotes(gameEngine, voteState) { currentState, voter ->
+            if (voter.id == whiteLover.id) {
+                currentState.activePlayers.first { it.id != voter.id }
+            } else {
+                whiteLover
+            }
+        }
+
+        assertEquals(GamePhase.FINAL_HANDOFF, result.phase)
+        assertEquals(whiteLover.id, result.activePlayerId)
+        assertEquals(whiteLover.id, result.eliminatedPlayerId)
+        assertEquals(partner.id, result.eliminatedLoverId)
+        assertTrue(result.playerById(whiteLover.id).eliminated)
+        assertTrue(result.playerById(partner.id).eliminated)
+
+        // La révélation du lien survit à la dernière chance ratée du White :
+        // les civils restent majoritaires (3 contre 1), la partie continue.
+        val wrongGuess = result.finalOptions.first { it != result.pair.civilian }
+        val afterGuess = gameEngine.submitFinalGuess(
+            gameEngine.finalGuessStarted(result),
+            wrongGuess
+        )
+        assertEquals(GamePhase.ROUND_RESULT, afterGuess.phase)
+        assertEquals(partner.id, afterGuess.eliminatedLoverId)
+    }
+
+    @Test
+    fun whiteLoverFailedGuessEndsGameWhenChainTookLastUndercover() {
+        // Amoureux Mister White + unique Undercover : le White est voté, son
+        // lien emporte l'Undercover. Sa dernière chance ratée ne peut pas
+        // rouvrir une manche sans aucun infiltré.
+        val (gameEngine, initial) = startWithLovers(whiteCount = 1) { state ->
+            val lovers = state.players.filter { it.isLover }
+            lovers.count { it.isWhite } == 1 && lovers.count { it.isUndercover } == 1
+        }
+        val voteState = reachVote(gameEngine, initial)
+        val whiteLover = voteState.players.first { it.isLover && it.isWhite }
+        val undercoverLover = voteState.players.first { it.isLover && it.isUndercover }
+
+        val finalState = castVotes(gameEngine, voteState) { currentState, voter ->
+            if (voter.id == whiteLover.id) {
+                currentState.activePlayers.first { it.id != voter.id }
+            } else {
+                whiteLover
+            }
+        }
+        assertEquals(GamePhase.FINAL_HANDOFF, finalState.phase)
+        assertEquals(undercoverLover.id, finalState.eliminatedLoverId)
+
+        val wrongGuess = finalState.finalOptions.first { it != finalState.pair.civilian }
+        val result = gameEngine.submitFinalGuess(
+            gameEngine.finalGuessStarted(finalState),
+            wrongGuess
+        )
+
+        assertEquals(GamePhase.GAME_OVER, result.phase)
+        assertEquals(Winner.CIVILIANS, result.winner)
+    }
+
+    @Test
+    fun goddessCondemnationOfLoverAlsoEliminatesPartner() {
+        // Cinq joueurs, égalité complète : la Déesse condamne un amoureux
+        // civil, son partenaire civil est éliminé en chaîne (2 civils contre
+        // 1 Undercover, la partie continue).
+        val (gameEngine, initial) = startWithLovers(playerCount = 5, goddessCount = 1) { state ->
+            state.players.filter { it.isLover }.all { !it.isUndercover && !it.isWhite }
+        }
+        val voteState = reachVote(gameEngine, initial)
+        val handoffState = castCyclicVotes(gameEngine, voteState)
+        assertEquals(GamePhase.GODDESS_HANDOFF, handoffState.phase)
+
+        val verdictState = gameEngine.goddessVerdictStarted(handoffState)
+        val target = verdictState.tieCandidates.first { it.isLover }
+        val partner = verdictState.players.first { it.isLover && it.id != target.id }
+        val result = gameEngine.goddessCondemn(verdictState, target.id)
+
+        assertEquals(GamePhase.ROUND_RESULT, result.phase)
+        assertEquals(target.id, result.eliminatedPlayerId)
+        assertEquals(partner.id, result.eliminatedLoverId)
+        assertTrue(result.playerById(target.id).eliminated)
+        assertTrue(result.playerById(partner.id).eliminated)
+    }
+
+    @Test
+    fun votedUndercoverLoverFailedGuessEndsGameDespiteChainElimination() {
+        // Amoureux Undercover (le seul) + civil : l'Undercover est voté,
+        // son partenaire civil est emporté par le lien, et sa dernière chance
+        // ratée donne la victoire aux civils.
+        val (gameEngine, initial) = startWithLovers { state ->
+            val lovers = state.players.filter { it.isLover }
+            lovers.count { it.isUndercover } == 1 &&
+                lovers.count { !it.isUndercover && !it.isWhite } == 1
+        }
+        val voteState = reachVote(gameEngine, initial)
+        val undercoverLover = voteState.players.first { it.isLover && it.isUndercover }
+        val partner = voteState.players.first { it.isLover && !it.isUndercover }
+
+        val finalState = castVotes(gameEngine, voteState) { currentState, voter ->
+            if (voter.id == undercoverLover.id) {
+                currentState.activePlayers.first { it.id != voter.id }
+            } else {
+                undercoverLover
+            }
+        }
+        assertEquals(GamePhase.FINAL_HANDOFF, finalState.phase)
+        assertEquals(undercoverLover.id, finalState.activePlayerId)
+        assertEquals(partner.id, finalState.eliminatedLoverId)
+        assertTrue(finalState.playerById(partner.id).eliminated)
+
+        val wrongGuess = finalState.finalOptions.first { it != finalState.pair.civilian }
+        val result = gameEngine.submitFinalGuess(
+            gameEngine.finalGuessStarted(finalState),
+            wrongGuess
+        )
+
+        assertEquals(GamePhase.GAME_OVER, result.phase)
+        assertEquals(Winner.CIVILIANS, result.winner)
+    }
+
+    @Test
+    fun votedWhiteLoverWinsWithCorrectFinalGuess() {
+        // Amoureux Mister White + civil : le White voté réussit sa dernière
+        // chance et gagne, même si son partenaire a été emporté par le lien.
+        val (gameEngine, initial) = startWithLovers(whiteCount = 1) { state ->
+            val lovers = state.players.filter { it.isLover }
+            lovers.count { it.isWhite } == 1 &&
+                lovers.count { !it.isUndercover && !it.isWhite } == 1
+        }
+        val voteState = reachVote(gameEngine, initial)
+        val whiteLover = voteState.players.first { it.isLover && it.isWhite }
+
+        val finalState = castVotes(gameEngine, voteState) { currentState, voter ->
+            if (voter.id == whiteLover.id) {
+                currentState.activePlayers.first { it.id != voter.id }
+            } else {
+                whiteLover
+            }
+        }
+        assertEquals(GamePhase.FINAL_HANDOFF, finalState.phase)
+
+        val result = gameEngine.submitFinalGuess(
+            gameEngine.finalGuessStarted(finalState),
+            finalState.pair.civilian
+        )
+
+        assertEquals(GamePhase.GAME_OVER, result.phase)
+        assertEquals(Winner.WHITE, result.winner)
+        assertEquals(finalState.pair.civilian, result.finalGuess)
+    }
+
+    /**
+     * Cherche une graine dont le tirage des Amoureux satisfait le prédicat,
+     * pour tester des configurations de camps précis sans les figer.
+     */
+    private fun startWithLovers(
+        playerCount: Int = 6,
+        undercoverCount: Int = 1,
+        whiteCount: Int = 0,
+        goddessCount: Int = 0,
+        predicate: (GameState) -> Boolean
+    ): Pair<UndercoverGameEngine, GameState> {
+        for (seed in 1..5000) {
+            val gameEngine = UndercoverGameEngine(Random(seed))
+            val state = gameEngine.start(
+                names.take(playerCount),
+                listOf(themes.first()),
+                undercoverCount = undercoverCount,
+                whiteCount = whiteCount,
+                goddessCount = goddessCount,
+                loversCount = 1
+            )
+            if (predicate(state)) return gameEngine to state
+        }
+        error("Aucune graine ne satisfait le prédicat")
+    }
+
     private fun engine() = UndercoverGameEngine(Random(42))
 }
