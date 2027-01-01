@@ -70,6 +70,52 @@ class GameStateSerializationTest {
     }
 
     @Test
+    fun setupStateWithGoddessCanBeSerialized() {
+        val setup = SetupUiState(goddessCount = 1)
+
+        assertEquals(setup, roundTrip(setup))
+    }
+
+    @Test
+    fun gameStateWithGoddessCanBeSerialized() {
+        val state = UndercoverGameEngine(Random(7)).start(
+            listOf("Alice", "Bruno", "Chloé", "David"),
+            WordRepository.themes,
+            goddessCount = 1
+        )
+        assertEquals(1, state.players.count { it.isGoddess })
+
+        val restored = roundTrip(state) as GameState
+
+        assertEquals(state, restored)
+        assertEquals(1, restored.players.count { it.isGoddess })
+    }
+
+    @Test
+    fun gameStateInGoddessVerdictCanBeSerialized() {
+        val engine = UndercoverGameEngine(Random(7))
+        var state = advanceToVote(
+            engine,
+            engine.start(names, WordRepository.themes, goddessCount = 1)
+        )
+        // 3 joueurs, votes cycliques : égalité à trois voix.
+        while (state.phase == GamePhase.VOTE || state.phase == GamePhase.VOTE_HANDOFF) {
+            state = if (state.phase == GamePhase.VOTE_HANDOFF) {
+                engine.votingStarted(state)
+            } else {
+                val active = state.activePlayers
+                val voterIndex = active.indexOfFirst { it.id == state.activePlayerId }
+                engine.vote(state, active[(voterIndex + 1) % active.size].id)
+            }
+        }
+        assertEquals(GamePhase.GODDESS_HANDOFF, state.phase)
+        state = engine.goddessVerdictStarted(state)
+        assertEquals(GamePhase.GODDESS_VERDICT, state.phase)
+
+        assertEquals(state, roundTrip(state))
+    }
+
+    @Test
     fun serialVersionUIDsArePinnedToStateSchemaVersion() {
         val classes = listOf(
             WordPair::class.java,

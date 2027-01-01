@@ -10,6 +10,7 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
@@ -318,6 +319,119 @@ class UndercoverViewModelTest {
 
         assertNull(viewModel.gameState)
         assertNull(savedStateHandle.get<GameState>(UndercoverViewModel.GAME_STATE_KEY))
+    }
+
+    @Test
+    fun goddessCountIsCoercedBetweenZeroAndOne() {
+        viewModel.onGoddessCountChange(5)
+        assertEquals(1, viewModel.setupUiState.goddessCount)
+
+        viewModel.onGoddessCountChange(-1)
+        assertEquals(0, viewModel.setupUiState.goddessCount)
+    }
+
+    @Test
+    fun gameStartsWithGoddessWhenEnabled() {
+        viewModel.onGoddessCountChange(1)
+
+        viewModel.startGame()
+
+        assertEquals(1, viewModel.gameState!!.players.count { it.isGoddess })
+    }
+
+    @Test
+    fun goddessCountIsPersistedAndRestored() {
+        viewModel.onGoddessCountChange(1)
+
+        assertEquals(
+            1,
+            savedStateHandle.get<SetupUiState>(UndercoverViewModel.SETUP_STATE_KEY)?.goddessCount
+        )
+
+        val restored = UndercoverViewModel(
+            savedStateHandle,
+            UndercoverGameEngine(Random(1))
+        )
+        assertEquals(1, restored.setupUiState.goddessCount)
+    }
+
+    @Test
+    fun restoredSetupStateClampsGoddessCount() {
+        savedStateHandle[UndercoverViewModel.SETUP_STATE_KEY] = SetupUiState(goddessCount = 7)
+
+        val restored = UndercoverViewModel(
+            savedStateHandle,
+            UndercoverGameEngine(Random(1))
+        )
+
+        assertEquals(1, restored.setupUiState.goddessCount)
+        // L'état borné est réécrit dans la sauvegarde pour rester synchronisé.
+        assertEquals(
+            restored.setupUiState,
+            savedStateHandle.get<SetupUiState>(UndercoverViewModel.SETUP_STATE_KEY)
+        )
+    }
+
+    @Test
+    fun rematchKeepsGoddessEnabled() {
+        viewModel.onGoddessCountChange(1)
+        viewModel.startGame()
+        val firstState = viewModel.gameState!!
+
+        viewModel.rematch(firstState)
+
+        assertEquals(1, viewModel.gameState!!.players.count { it.isGoddess })
+    }
+
+    @Test
+    fun goddessBreaksTieThroughViewModel() {
+        viewModel.onGoddessCountChange(1)
+        viewModel.startGame()
+        var state = viewModel.gameState!!
+        while (state.phase != GamePhase.VOTE) {
+            when (state.phase) {
+                GamePhase.WORD_HANDOFF -> viewModel.onRevealWord(state)
+                GamePhase.WORD_REVEAL -> viewModel.onWordHidden(state)
+                GamePhase.CLUE -> viewModel.onClueSubmitted(state)
+                GamePhase.VOTE_HANDOFF -> viewModel.onVotingStarted(state)
+                else -> error("Phase inattendue : ${state.phase}")
+            }
+            state = viewModel.gameState!!
+        }
+
+        // Votes cycliques : égalité entre les quatre joueurs.
+        while (state.phase == GamePhase.VOTE || state.phase == GamePhase.VOTE_HANDOFF) {
+            if (state.phase == GamePhase.VOTE_HANDOFF) {
+                viewModel.onVotingStarted(state)
+            } else {
+                val active = state.activePlayers
+                val voterIndex = active.indexOfFirst { it.id == state.activePlayerId }
+                viewModel.onVote(state, active[(voterIndex + 1) % active.size].id)
+            }
+            state = viewModel.gameState!!
+        }
+
+        assertEquals(GamePhase.GODDESS_HANDOFF, state.phase)
+        val goddess = state.players.single { it.isGoddess }
+        assertEquals(goddess.id, state.activePlayerId)
+
+        viewModel.onGoddessVerdictStarted(state)
+        val verdictState = viewModel.gameState!!
+        assertEquals(GamePhase.GODDESS_VERDICT, verdictState.phase)
+
+        // 4 joueurs, 1 Undercover : condamner un civil laisse les civils
+        // majoritaires (2 contre 1).
+        val target = verdictState.tieCandidates.first { !it.isUndercover && !it.isWhite }
+        viewModel.onGoddessCondemn(verdictState, target.id)
+        val result = viewModel.gameState!!
+
+        assertEquals(GamePhase.ROUND_RESULT, result.phase)
+        assertEquals(target.id, result.eliminatedPlayerId)
+        assertTrue(result.playerById(target.id).eliminated)
+        assertEquals(
+            result,
+            savedStateHandle.get<GameState>(UndercoverViewModel.GAME_STATE_KEY)
+        )
     }
 
     private fun advanceToClue(): GameState {
