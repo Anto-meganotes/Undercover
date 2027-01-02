@@ -10,7 +10,7 @@ import java.io.Serializable
  * BadParcelableException sur Android) puis invalidés au lieu d'être lus
  * silencieusement.
  */
-internal const val STATE_SERIAL_VERSION: Long = 9L
+internal const val STATE_SERIAL_VERSION: Long = 10L
 
 data class WordPair(
     val civilian: String,
@@ -87,6 +87,10 @@ data class Player(
 enum class GamePhase {
     WORD_HANDOFF,
     WORD_REVEAL,
+    // Annonce publique de la Déesse de la Justice, une fois tous les mots
+    // secrets distribués (règle officielle du jeu) : l'écran est visible
+    // de tous et activePlayerId désigne la Déesse.
+    GODDESS_ANNOUNCEMENT,
     CLUE,
     VOTE_HANDOFF,
     VOTE,

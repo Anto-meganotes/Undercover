@@ -805,6 +805,87 @@ class UndercoverGameEngineTest {
     }
 
     @Test
+    fun wordDistributionEndsWithPublicGoddessAnnouncement() {
+        // Règle officielle : une fois tous les mots secrets distribués, la
+        // Déesse de la Justice est annoncée publiquement avant les indices.
+        val gameEngine = engine()
+        var state = gameEngine.start(names.take(4), listOf(themes.first()), goddessCount = 1)
+        val goddess = state.players.single { it.isGoddess }
+
+        repeat(4) {
+            state = gameEngine.revealWord(state)
+            state = gameEngine.wordHidden(state)
+        }
+
+        assertEquals(GamePhase.GODDESS_ANNOUNCEMENT, state.phase)
+        assertEquals(goddess.id, state.activePlayerId)
+    }
+
+    @Test
+    fun wordDistributionWithoutGoddessGoesStraightToClues() {
+        // Sans Déesse en jeu, la distribution enchaîne directement sur les
+        // indices (comportement inchangé).
+        val gameEngine = engine()
+        var state = gameEngine.start(names.take(4), listOf(themes.first()))
+
+        repeat(4) {
+            state = gameEngine.revealWord(state)
+            state = gameEngine.wordHidden(state)
+        }
+
+        assertEquals(GamePhase.CLUE, state.phase)
+        assertEquals(state.players.first().id, state.activePlayerId)
+    }
+
+    @Test
+    fun goddessAnnouncedOpensCluePhaseWithFirstActivePlayer() {
+        val gameEngine = engine()
+        var state = gameEngine.start(names.take(4), listOf(themes.first()), goddessCount = 1)
+        repeat(4) {
+            state = gameEngine.revealWord(state)
+            state = gameEngine.wordHidden(state)
+        }
+        assertEquals(GamePhase.GODDESS_ANNOUNCEMENT, state.phase)
+
+        val clueState = gameEngine.goddessAnnounced(state)
+
+        assertEquals(GamePhase.CLUE, clueState.phase)
+        assertEquals(clueState.players.first().id, clueState.activePlayerId)
+    }
+
+    @Test
+    fun goddessAnnouncementDoubleActionIsASafeNoOp() {
+        // Régression (double-clic) : rejouer les transitions sur l'état
+        // avancé est un no-op idempotent.
+        val gameEngine = engine()
+        var state = gameEngine.start(names.take(4), listOf(themes.first()), goddessCount = 1)
+        repeat(4) {
+            state = gameEngine.revealWord(state)
+            state = gameEngine.wordHidden(state)
+        }
+        val clueState = gameEngine.goddessAnnounced(state)
+
+        assertSame(clueState, gameEngine.goddessAnnounced(clueState))
+        assertSame(state, gameEngine.revealWord(state))
+        assertSame(state, gameEngine.wordHidden(state))
+    }
+
+    @Test
+    fun concealingPrivateScreenKeepsPublicGoddessAnnouncement() {
+        // L'annonce de la Déesse est publique : passer en arrière-plan ne
+        // la masque pas, contrairement aux écrans privés.
+        val gameEngine = engine()
+        var state = gameEngine.start(names.take(4), listOf(themes.first()), goddessCount = 1)
+        repeat(4) {
+            state = gameEngine.revealWord(state)
+            state = gameEngine.wordHidden(state)
+        }
+        assertEquals(GamePhase.GODDESS_ANNOUNCEMENT, state.phase)
+
+        assertSame(state, gameEngine.concealPrivateScreen(state))
+    }
+
+    @Test
     fun tiedVoteWithGoddessGoesToGoddessHandoff() {
         val gameEngine = engine()
         val voteState = reachVote(
@@ -1105,6 +1186,7 @@ class UndercoverGameEngineTest {
             state = when (state.phase) {
                 GamePhase.WORD_HANDOFF -> gameEngine.revealWord(state)
                 GamePhase.WORD_REVEAL -> gameEngine.wordHidden(state)
+                GamePhase.GODDESS_ANNOUNCEMENT -> gameEngine.goddessAnnounced(state)
                 GamePhase.CLUE -> gameEngine.clueSubmitted(state)
                 GamePhase.VOTE_HANDOFF -> gameEngine.votingStarted(state)
                 else -> error("Phase inattendue : ${state.phase}")
@@ -1583,6 +1665,7 @@ class UndercoverGameEngineTest {
             state = when (state.phase) {
                 GamePhase.WORD_HANDOFF -> gameEngine.revealWord(state)
                 GamePhase.WORD_REVEAL -> gameEngine.wordHidden(state)
+                GamePhase.GODDESS_ANNOUNCEMENT -> gameEngine.goddessAnnounced(state)
                 else -> error("Phase inattendue : ${state.phase}")
             }
         }

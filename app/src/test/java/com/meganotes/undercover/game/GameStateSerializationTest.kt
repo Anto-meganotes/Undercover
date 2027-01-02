@@ -116,6 +116,21 @@ class GameStateSerializationTest {
     }
 
     @Test
+    fun gameStateInGoddessAnnouncementCanBeSerialized() {
+        val engine = UndercoverGameEngine(Random(7))
+        var state = engine.start(names, WordRepository.themes, goddessCount = 1)
+        // 3 joueurs : la distribution des mots se termine sur l'annonce
+        // publique de la Déesse.
+        repeat(3) {
+            state = engine.revealWord(state)
+            state = engine.wordHidden(state)
+        }
+        assertEquals(GamePhase.GODDESS_ANNOUNCEMENT, state.phase)
+
+        assertEquals(state, roundTrip(state))
+    }
+
+    @Test
     fun setupStateWithLoversCanBeSerialized() {
         val setup = SetupUiState(loversCount = 1)
 
@@ -458,6 +473,7 @@ class GameStateSerializationTest {
             state = when (state.phase) {
                 GamePhase.WORD_HANDOFF -> engine.revealWord(state)
                 GamePhase.WORD_REVEAL -> engine.wordHidden(state)
+                GamePhase.GODDESS_ANNOUNCEMENT -> engine.goddessAnnounced(state)
                 GamePhase.CLUE -> engine.clueSubmitted(state)
                 GamePhase.VOTE_HANDOFF -> engine.votingStarted(state)
                 else -> error("Phase inattendue : ${state.phase}")

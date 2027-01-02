@@ -484,6 +484,7 @@ class UndercoverViewModelTest {
             when (state.phase) {
                 GamePhase.WORD_HANDOFF -> viewModel.onRevealWord(state)
                 GamePhase.WORD_REVEAL -> viewModel.onWordHidden(state)
+                GamePhase.GODDESS_ANNOUNCEMENT -> viewModel.onGoddessAnnounced(state)
                 GamePhase.CLUE -> viewModel.onClueSubmitted(state)
                 GamePhase.VOTE_HANDOFF -> viewModel.onVotingStarted(state)
                 else -> error("Phase inattendue : ${state.phase}")
@@ -524,6 +525,54 @@ class UndercoverViewModelTest {
             result,
             savedStateHandle.get<GameState>(UndercoverViewModel.GAME_STATE_KEY)
         )
+    }
+
+    @Test
+    fun goddessIsPubliclyAnnouncedAfterWordDistribution() {
+        viewModel.onGoddessCountChange(1)
+        viewModel.startGame()
+        var state = viewModel.gameState!!
+        val goddess = state.players.single { it.isGoddess }
+
+        // Distribution des mots aux 4 joueurs par défaut.
+        repeat(4) {
+            viewModel.onRevealWord(state)
+            state = viewModel.gameState!!
+            viewModel.onWordHidden(state)
+            state = viewModel.gameState!!
+        }
+
+        // Règle officielle : annonce publique avant la phase d'indices.
+        assertEquals(GamePhase.GODDESS_ANNOUNCEMENT, state.phase)
+        assertEquals(goddess.id, state.activePlayerId)
+
+        viewModel.onGoddessAnnounced(state)
+        val clueState = viewModel.gameState!!
+        assertEquals(GamePhase.CLUE, clueState.phase)
+        assertEquals(
+            clueState,
+            savedStateHandle.get<GameState>(UndercoverViewModel.GAME_STATE_KEY)
+        )
+    }
+
+    @Test
+    fun staleGoddessAnnouncedActionIsIgnored() {
+        // Double-clic : rejouer l'annonce avec l'état périmé est ignoré.
+        viewModel.onGoddessCountChange(1)
+        viewModel.startGame()
+        var state = viewModel.gameState!!
+        repeat(4) {
+            viewModel.onRevealWord(state)
+            state = viewModel.gameState!!
+            viewModel.onWordHidden(state)
+            state = viewModel.gameState!!
+        }
+        viewModel.onGoddessAnnounced(state)
+        val clueState = viewModel.gameState!!
+
+        viewModel.onGoddessAnnounced(state)
+
+        assertSame(clueState, viewModel.gameState)
     }
 
     @Test
@@ -633,6 +682,7 @@ class UndercoverViewModelTest {
             when (state.phase) {
                 GamePhase.WORD_HANDOFF -> viewModel.onRevealWord(state)
                 GamePhase.WORD_REVEAL -> viewModel.onWordHidden(state)
+                GamePhase.GODDESS_ANNOUNCEMENT -> viewModel.onGoddessAnnounced(state)
                 GamePhase.CLUE -> viewModel.onClueSubmitted(state)
                 GamePhase.VOTE_HANDOFF -> viewModel.onVotingStarted(state)
                 else -> error("Phase inattendue : ${state.phase}")
@@ -845,6 +895,7 @@ class UndercoverViewModelTest {
             when (state.phase) {
                 GamePhase.WORD_HANDOFF -> viewModel.onRevealWord(state)
                 GamePhase.WORD_REVEAL -> viewModel.onWordHidden(state)
+                GamePhase.GODDESS_ANNOUNCEMENT -> viewModel.onGoddessAnnounced(state)
                 GamePhase.CLUE -> viewModel.onClueSubmitted(state)
                 GamePhase.VOTE_HANDOFF -> viewModel.onVotingStarted(state)
                 else -> error("Phase inattendue : ${state.phase}")
@@ -1087,6 +1138,7 @@ class UndercoverViewModelTest {
             when (state.phase) {
                 GamePhase.WORD_HANDOFF -> viewModel.onRevealWord(state)
                 GamePhase.WORD_REVEAL -> viewModel.onWordHidden(state)
+                GamePhase.GODDESS_ANNOUNCEMENT -> viewModel.onGoddessAnnounced(state)
                 GamePhase.CLUE -> viewModel.onClueSubmitted(state)
                 GamePhase.VOTE_HANDOFF -> viewModel.onVotingStarted(state)
                 else -> error("Phase inattendue : ${state.phase}")
@@ -1160,6 +1212,7 @@ class UndercoverViewModelTest {
             when (state.phase) {
                 GamePhase.WORD_HANDOFF -> viewModel.onRevealWord(state)
                 GamePhase.WORD_REVEAL -> viewModel.onWordHidden(state)
+                GamePhase.GODDESS_ANNOUNCEMENT -> viewModel.onGoddessAnnounced(state)
                 else -> error("Phase inattendue : ${state.phase}")
             }
             state = viewModel.gameState!!

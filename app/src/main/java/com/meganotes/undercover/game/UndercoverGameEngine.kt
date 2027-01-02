@@ -223,16 +223,41 @@ class UndercoverGameEngine(
         if (state.phase != GamePhase.WORD_REVEAL) return state
         val nextPlayerId = nextActivePlayerId(state.players, state.activePlayerId)
         return if (nextPlayerId == null) {
-            state.copy(
-                phase = GamePhase.CLUE,
-                activePlayerId = firstActivePlayerId(state.players)
-            )
+            // Règle officielle : une fois tous les mots secrets distribués,
+            // la Déesse de la Justice est annoncée publiquement avant la
+            // phase d'indices. Sans Déesse en jeu, on enchaîne directement.
+            val goddess = state.players.firstOrNull { it.isGoddess }
+            if (goddess != null) {
+                state.copy(
+                    phase = GamePhase.GODDESS_ANNOUNCEMENT,
+                    activePlayerId = goddess.id
+                )
+            } else {
+                state.copy(
+                    phase = GamePhase.CLUE,
+                    activePlayerId = firstActivePlayerId(state.players)
+                )
+            }
         } else {
             state.copy(
                 phase = GamePhase.WORD_HANDOFF,
                 activePlayerId = nextPlayerId
             )
         }
+    }
+
+    /**
+     * Clôt l'annonce publique de la Déesse de la Justice (règle officielle :
+     * elle est révélée à tous une fois les mots distribués) et ouvre la
+     * phase d'indices. Rejouée sur un état dont la phase a déjà avancé
+     * (double-clic), elle retourne l'état inchangé.
+     */
+    fun goddessAnnounced(state: GameState): GameState {
+        if (state.phase != GamePhase.GODDESS_ANNOUNCEMENT) return state
+        return state.copy(
+            phase = GamePhase.CLUE,
+            activePlayerId = firstActivePlayerId(state.players)
+        )
     }
 
     /**
