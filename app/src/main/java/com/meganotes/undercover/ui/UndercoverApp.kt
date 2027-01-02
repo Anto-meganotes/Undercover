@@ -2,8 +2,12 @@ package com.meganotes.undercover.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -19,6 +23,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -30,7 +36,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -42,6 +47,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -49,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import com.meganotes.undercover.R
 import com.meganotes.undercover.data.WordRepository
 import com.meganotes.undercover.game.GamePhase
 import com.meganotes.undercover.game.GameState
@@ -56,6 +66,7 @@ import com.meganotes.undercover.game.Player
 import com.meganotes.undercover.game.Winner
 import com.meganotes.undercover.game.WordTheme
 import com.meganotes.undercover.game.UndercoverGameEngine
+import com.meganotes.undercover.ui.theme.UndercoverPalette
 
 @Composable
 fun UndercoverApp(viewModel: UndercoverViewModel) {
@@ -84,11 +95,15 @@ fun UndercoverApp(viewModel: UndercoverViewModel) {
         }
     }
 
-    Surface(
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .safeDrawingPadding(),
-        color = MaterialTheme.colorScheme.background
+            .background(
+                Brush.verticalGradient(
+                    listOf(UndercoverPalette.Night, UndercoverPalette.NightDeep)
+                )
+            )
+            .safeDrawingPadding()
     ) {
         if (game == null) {
             SetupScreen(
@@ -149,7 +164,19 @@ private fun SetupScreen(
                     .padding(vertical = 16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text(text = "🕵️", fontSize = 52.sp)
+                Image(
+                    painter = painterResource(id = R.mipmap.ic_launcher),
+                    contentDescription = "Logo Undercover",
+                    modifier = Modifier
+                        .size(96.dp)
+                        .clip(RoundedCornerShape(24.dp))
+                        .border(
+                            1.dp,
+                            UndercoverPalette.Lavender.copy(alpha = 0.4f),
+                            RoundedCornerShape(24.dp)
+                        )
+                )
+                Spacer(modifier = Modifier.height(12.dp))
                 Text(
                     text = "UNDERCOVER",
                     style = MaterialTheme.typography.headlineMedium,
@@ -266,7 +293,7 @@ private fun PlayersCard(
     onAddPlayer: () -> Unit,
     onRemovePlayer: () -> Unit
 ) {
-    Card(modifier = Modifier.fillMaxWidth()) {
+    UndercoverCard(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -318,6 +345,7 @@ private fun RoleStepper(
     emoji: String,
     label: String,
     description: String,
+    color: Color,
     count: Int,
     min: Int,
     max: Int,
@@ -327,13 +355,17 @@ private fun RoleStepper(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(text = emoji, fontSize = 28.sp)
+        RoleEmojiBadge(emoji = emoji, color = color)
         Column(
             modifier = Modifier
                 .weight(1f)
                 .padding(horizontal = 12.dp)
         ) {
-            Text(text = label, style = MaterialTheme.typography.titleMedium)
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleMedium,
+                color = color
+            )
             Text(
                 text = description,
                 style = MaterialTheme.typography.bodySmall,
@@ -382,7 +414,7 @@ private fun RolesCard(
 ) {
     val maxSpecial = (playerCount - 1).coerceAtLeast(1)
     val maxWhite = (maxSpecial - undercoverCount).coerceAtLeast(0)
-    Card(modifier = Modifier.fillMaxWidth()) {
+    UndercoverCard(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -395,6 +427,7 @@ private fun RolesCard(
                 emoji = "🕵️",
                 label = "Undercover",
                 description = "Reçoit un mot proche du mot des civils.",
+                color = UndercoverPalette.Undercover,
                 count = undercoverCount,
                 min = 1,
                 max = maxSpecial,
@@ -404,6 +437,7 @@ private fun RolesCard(
                 emoji = "🤍",
                 label = "Mister White",
                 description = "N’a aucun mot. Éliminé, il peut deviner le mot des civils pour gagner ; sinon, il gagne en survivant.",
+                color = UndercoverPalette.White,
                 count = whiteCount,
                 min = 0,
                 max = maxWhite,
@@ -413,6 +447,7 @@ private fun RolesCard(
                 emoji = "⚖️",
                 label = "Déesse de la Justice",
                 description = "En cas d’égalité des votes, elle désigne qui est éliminé — même si elle est éliminée.",
+                color = UndercoverPalette.Goddess,
                 count = goddessCount,
                 min = 0,
                 max = 1,
@@ -422,6 +457,7 @@ private fun RolesCard(
                 emoji = "💕",
                 label = "Les Amoureux",
                 description = "Deux joueurs secrets liés, de n’importe quel camp : si l’un est éliminé, l’autre l’est aussi et leur lien est révélé.",
+                color = UndercoverPalette.Lovers,
                 count = loversCount,
                 min = 0,
                 max = if (playerCount >= UndercoverGameEngine.MIN_PLAYERS_FOR_LOVERS) 1 else 0,
@@ -431,6 +467,7 @@ private fun RolesCard(
                 emoji = "🎭",
                 label = "Mr. Meme",
                 description = "Donne son indice en gestes ou mimiques uniquement, sans parler, tout en gardant son mot et son camp.",
+                color = UndercoverPalette.Meme,
                 count = memeCount,
                 min = 0,
                 max = 1,
@@ -440,6 +477,7 @@ private fun RolesCard(
                 emoji = "🔥",
                 label = "La Vengeuse",
                 description = "Éliminée, elle désigne immédiatement un autre joueur, éliminé avec elle.",
+                color = UndercoverPalette.Avenger,
                 count = vengeuseCount,
                 min = 0,
                 max = if (playerCount >= UndercoverGameEngine.MIN_PLAYERS_FOR_VENGEANCE) 1 else 0,
@@ -449,6 +487,7 @@ private fun RolesCard(
                 emoji = "⚔️",
                 label = "Les Duelistes",
                 description = "Deux joueurs rivaux : à chaque vote où ils votent différemment, chacun gagne 1 point. À 3 points, qui a désigné son rival l’élimine ; égalité parfaite, le duel continue.",
+                color = UndercoverPalette.Duelists,
                 count = duelistsCount,
                 min = 0,
                 max = if (playerCount >= UndercoverGameEngine.MIN_PLAYERS_FOR_DUELISTS) 1 else 0,
@@ -458,6 +497,7 @@ private fun RolesCard(
                 emoji = "👻",
                 label = "Le Fantôme",
                 description = "Éliminé, il conserve son droit de vote : son vote fantôme compte dans les résultats.",
+                color = UndercoverPalette.Ghost,
                 count = ghostCount,
                 min = 0,
                 max = 1,
@@ -493,7 +533,7 @@ private fun ThemeSelectionRow(
     selected: Boolean,
     onToggle: () -> Unit
 ) {
-    Card(modifier = Modifier.fillMaxWidth()) {
+    UndercoverCard(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -685,6 +725,7 @@ private fun GoddessAnnouncementScreen(
             text = "${goddess.name} est la Déesse de la Justice !",
             style = MaterialTheme.typography.headlineMedium,
             fontWeight = FontWeight.Bold,
+            color = UndercoverPalette.Goddess,
             textAlign = TextAlign.Center
         )
         Spacer(modifier = Modifier.height(12.dp))
@@ -729,10 +770,8 @@ private fun WordRevealScreen(
             style = MaterialTheme.typography.bodyLarge,
             modifier = Modifier.padding(top = 8.dp, bottom = 16.dp)
         )
-        Card(
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.primaryContainer
-            ),
+        UndercoverCard(
+            containerColor = MaterialTheme.colorScheme.primaryContainer,
             modifier = Modifier.fillMaxWidth()
         ) {
             Text(
@@ -753,6 +792,7 @@ private fun WordRevealScreen(
                 "Mémorise ce mot sans le montrer. Tu devras donner un indice sans jamais le prononcer."
             },
             style = MaterialTheme.typography.bodyLarge,
+            color = if (player.isWhite) UndercoverPalette.White else Color.Unspecified,
             textAlign = TextAlign.Center,
             modifier = Modifier.padding(vertical = 20.dp)
         )
@@ -760,7 +800,7 @@ private fun WordRevealScreen(
             Text(
                 text = "Tu es la Déesse de la Justice : en cas d’égalité des votes, tu désignes qui est éliminé. Ce pouvoir te survit, même éliminée.",
                 style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.primary,
+                color = UndercoverPalette.Goddess,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(bottom = 20.dp)
             )
@@ -769,7 +809,7 @@ private fun WordRevealScreen(
             Text(
                 text = "💕 Tu fais partie des Amoureux : ton âme sœur est $loverPartnerName. Si l’un de vous deux est éliminé, l’autre l’est automatiquement aussi, et votre lien sera révélé !",
                 style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.primary,
+                color = UndercoverPalette.Lovers,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(bottom = 20.dp)
             )
@@ -778,7 +818,7 @@ private fun WordRevealScreen(
             Text(
                 text = "🎭 Tu es Mr. Meme : à ton tour d’indice, donne ton indice en gestes ou mimiques uniquement, sans parler.",
                 style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.primary,
+                color = UndercoverPalette.Meme,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(bottom = 20.dp)
             )
@@ -787,7 +827,7 @@ private fun WordRevealScreen(
             Text(
                 text = "🔥 Tu es la Vengeuse : si tu es éliminée, tu désignes immédiatement un autre joueur, qui est éliminé avec toi.",
                 style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.primary,
+                color = UndercoverPalette.Avenger,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(bottom = 20.dp)
             )
@@ -800,7 +840,7 @@ private fun WordRevealScreen(
                     "égalité parfaite (votes mutuels ou aucun des deux), le duel continue. " +
                     "Score : toi $duelScore – $duelOpponentScore $duelOpponentName.",
                 style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.primary,
+                color = UndercoverPalette.Duelists,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(bottom = 20.dp)
             )
@@ -811,7 +851,7 @@ private fun WordRevealScreen(
                     "Ton vote fantôme comptera dans les résultats, mais tu ne donneras plus d’indice " +
                     "et on ne pourra plus voter pour toi.",
                 style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.primary,
+                color = UndercoverPalette.Ghost,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(bottom = 20.dp)
             )
@@ -852,6 +892,7 @@ private fun ClueScreen(
                 "Donne un indice à voix haute"
             },
             style = MaterialTheme.typography.titleLarge,
+            color = if (state.activePlayer.isMeme) UndercoverPalette.Meme else Color.Unspecified,
             textAlign = TextAlign.Center
         )
         Text(
@@ -897,7 +938,7 @@ private fun VoteScreen(
             Text(
                 text = "👻 Vote fantôme : bien qu’éliminé, ton vote compte dans les résultats.",
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.primary,
+                color = UndercoverPalette.Ghost,
                 textAlign = TextAlign.Center
             )
         }
@@ -909,7 +950,7 @@ private fun VoteScreen(
         )
         state.activePlayers.filterNot { it.id == state.activePlayerId }.forEach { player ->
             val selected = selectedId == player.id
-            Card(
+            UndercoverCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable { selectedId = player.id },
@@ -918,13 +959,11 @@ private fun VoteScreen(
                 } else {
                     null
                 },
-                colors = CardDefaults.cardColors(
-                    containerColor = if (selected) {
-                        MaterialTheme.colorScheme.secondaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceVariant
-                    }
-                )
+                containerColor = if (selected) {
+                    MaterialTheme.colorScheme.secondaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant
+                }
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -977,7 +1016,7 @@ private fun GoddessVerdictScreen(
         )
         state.tieCandidates.forEach { player ->
             val selected = selectedId == player.id
-            Card(
+            UndercoverCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable { selectedId = player.id },
@@ -986,13 +1025,11 @@ private fun GoddessVerdictScreen(
                 } else {
                     null
                 },
-                colors = CardDefaults.cardColors(
-                    containerColor = if (selected) {
-                        MaterialTheme.colorScheme.secondaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceVariant
-                    }
-                )
+                containerColor = if (selected) {
+                    MaterialTheme.colorScheme.secondaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant
+                }
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -1048,7 +1085,7 @@ private fun AvengerVengeanceScreen(
         // être désignés.
         state.activePlayers.forEach { player ->
             val selected = selectedId == player.id
-            Card(
+            UndercoverCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable { selectedId = player.id },
@@ -1057,13 +1094,11 @@ private fun AvengerVengeanceScreen(
                 } else {
                     null
                 },
-                colors = CardDefaults.cardColors(
-                    containerColor = if (selected) {
-                        MaterialTheme.colorScheme.secondaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceVariant
-                    }
-                )
+                containerColor = if (selected) {
+                    MaterialTheme.colorScheme.secondaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant
+                }
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -1124,7 +1159,7 @@ private fun RoundResultScreen(
             Text(
                 text = "💔 ${partner.name} est éliminé aussi : ${eliminatedPlayer?.name} et ${partner.name} étaient les Amoureux, et leur lien est désormais révélé !",
                 style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.primary,
+                color = UndercoverPalette.Lovers,
                 textAlign = TextAlign.Center
             )
         }
@@ -1134,7 +1169,7 @@ private fun RoundResultScreen(
             Text(
                 text = "🔥 ${victim.name} est éliminé aussi : ${eliminatedPlayer?.name} était la Vengeuse, et elle l’emporte avec elle !",
                 style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.primary,
+                color = UndercoverPalette.Avenger,
                 textAlign = TextAlign.Center
             )
         }
@@ -1150,7 +1185,7 @@ private fun RoundResultScreen(
                 Text(
                     text = "⚔️ Duel : ${first.name} ${state.duelPoints[first.id] ?: 0} – ${state.duelPoints[second.id] ?: 0} ${second.name}",
                     style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = UndercoverPalette.Duelists,
                     textAlign = TextAlign.Center
                 )
             }
@@ -1161,7 +1196,7 @@ private fun RoundResultScreen(
             Text(
                 text = "⚔️ ${winner?.name} remporte son duel contre ${loser.name} (${UndercoverGameEngine.DUEL_WINNING_SCORE} points) : ${loser.name} est éliminé !",
                 style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.primary,
+                color = UndercoverPalette.Duelists,
                 textAlign = TextAlign.Center
             )
         }
@@ -1248,7 +1283,11 @@ private fun GameOverScreen(
             },
             style = MaterialTheme.typography.headlineMedium,
             fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.primary,
+            color = when (state.winner) {
+                Winner.WHITE -> UndercoverPalette.White
+                Winner.UNDERCOVER -> UndercoverPalette.Undercover
+                else -> MaterialTheme.colorScheme.primary
+            },
             textAlign = TextAlign.Center
         )
         Text(
@@ -1281,7 +1320,7 @@ private fun GameOverScreen(
             Text(
                 text = "💔 ${partner.name} a suivi ${voted?.name} dans la mort : ils étaient les Amoureux, et leur lien est révélé.",
                 style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.primary,
+                color = UndercoverPalette.Lovers,
                 textAlign = TextAlign.Center
             )
         }
@@ -1293,7 +1332,7 @@ private fun GameOverScreen(
             Text(
                 text = "🔥 ${victim.name} a suivi ${avenger?.name} dans la mort : c’était la Vengeuse, et sa vengeance est révélée.",
                 style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.primary,
+                color = UndercoverPalette.Avenger,
                 textAlign = TextAlign.Center
             )
         }
@@ -1306,14 +1345,12 @@ private fun GameOverScreen(
             Text(
                 text = "⚔️ ${winner?.name} a remporté son duel contre ${loser.name} : c’étaient les Duelistes, et ${loser.name} est éliminé.",
                 style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.primary,
+                color = UndercoverPalette.Duelists,
                 textAlign = TextAlign.Center
             )
         }
-        Card(
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.primaryContainer
-            ),
+        UndercoverCard(
+            containerColor = MaterialTheme.colorScheme.primaryContainer,
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
@@ -1357,7 +1394,7 @@ private fun GameOverScreen(
             style = MaterialTheme.typography.titleLarge,
             modifier = Modifier.fillMaxWidth()
         )
-        Card(modifier = Modifier.fillMaxWidth()) {
+        UndercoverCard(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -1382,10 +1419,10 @@ private fun GameOverScreen(
                                     (if (player.isDuelist) " ⚔️" else "") +
                                     (if (player.isGhost) " 👻" else ""),
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = if (player.isUndercover) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                color = when {
+                                    player.isWhite -> UndercoverPalette.White
+                                    player.isUndercover -> UndercoverPalette.Undercover
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
                                 }
                             )
                             if (player.eliminated) {
@@ -1429,7 +1466,7 @@ private fun VoteSummary(state: GameState) {
             style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.fillMaxWidth()
         )
-        Card(modifier = Modifier.fillMaxWidth()) {
+        UndercoverCard(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -1479,6 +1516,46 @@ private fun ScrollingGameContent(
         horizontalAlignment = Alignment.CenterHorizontally,
         content = content
     )
+}
+
+/** Carte DA : coins arrondis 20.dp, élévation légère, fond nuit surélevé. */
+@Composable
+private fun UndercoverCard(
+    modifier: Modifier = Modifier,
+    containerColor: Color = UndercoverPalette.NightSurface,
+    border: BorderStroke? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Card(
+        modifier = modifier,
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = containerColor),
+        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+        border = border,
+        content = content
+    )
+}
+
+/**
+ * Émoji de rôle dans un badge circulaire teinté de la couleur du rôle :
+ * l'émoji natif garde ses couleurs, le halo porte l'accent du rôle.
+ */
+@Composable
+private fun RoleEmojiBadge(
+    emoji: String,
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .size(44.dp)
+            .clip(CircleShape)
+            .background(color.copy(alpha = 0.16f))
+            .border(1.5.dp, color.copy(alpha = 0.55f), CircleShape),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(text = emoji, fontSize = 22.sp)
+    }
 }
 
 @Composable
