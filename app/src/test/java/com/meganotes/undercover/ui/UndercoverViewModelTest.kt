@@ -644,6 +644,160 @@ class UndercoverViewModelTest {
         assertEquals(1, viewModel.gameState!!.players.count { it.isMeme })
     }
 
+    @Test
+    fun vengeuseCountIsCoercedBetweenZeroAndOne() {
+        viewModel.addPlayer() // 5 joueurs : le rôle est débloqué.
+        viewModel.onVengeuseCountChange(5)
+        assertEquals(1, viewModel.setupUiState.vengeuseCount)
+
+        viewModel.onVengeuseCountChange(-1)
+        assertEquals(0, viewModel.setupUiState.vengeuseCount)
+    }
+
+    @Test
+    fun vengeuseCountRequiresFivePlayers() {
+        // 4 joueurs par défaut : le rôle reste désactivé.
+        viewModel.onVengeuseCountChange(1)
+        assertEquals(0, viewModel.setupUiState.vengeuseCount)
+
+        viewModel.addPlayer()
+        viewModel.onVengeuseCountChange(1)
+        assertEquals(1, viewModel.setupUiState.vengeuseCount)
+
+        // Retirer un joueur repasse sous le minimum : le rôle est borné à 0.
+        viewModel.removePlayer()
+        assertEquals(4, viewModel.setupUiState.playerNames.size)
+        assertEquals(0, viewModel.setupUiState.vengeuseCount)
+    }
+
+    @Test
+    fun gameStartsWithAvengerWhenEnabled() {
+        viewModel.addPlayer()
+        viewModel.onVengeuseCountChange(1)
+
+        viewModel.startGame()
+
+        assertEquals(1, viewModel.gameState!!.players.count { it.isAvenger })
+    }
+
+    @Test
+    fun vengeuseCountIsPersistedAndRestored() {
+        viewModel.addPlayer()
+        viewModel.onVengeuseCountChange(1)
+
+        assertEquals(
+            1,
+            savedStateHandle.get<SetupUiState>(UndercoverViewModel.SETUP_STATE_KEY)?.vengeuseCount
+        )
+
+        val restored = UndercoverViewModel(
+            savedStateHandle,
+            UndercoverGameEngine(Random(1))
+        )
+        assertEquals(1, restored.setupUiState.vengeuseCount)
+    }
+
+    @Test
+    fun restoredSetupStateClampsVengeuseCount() {
+        // Moins de 5 joueurs : le rôle est borné à 0.
+        savedStateHandle[UndercoverViewModel.SETUP_STATE_KEY] = SetupUiState(vengeuseCount = 1)
+
+        val restored = UndercoverViewModel(
+            savedStateHandle,
+            UndercoverGameEngine(Random(1))
+        )
+
+        assertEquals(0, restored.setupUiState.vengeuseCount)
+        // L'état borné est réécrit dans la sauvegarde pour rester synchronisé.
+        assertEquals(
+            restored.setupUiState,
+            savedStateHandle.get<SetupUiState>(UndercoverViewModel.SETUP_STATE_KEY)
+        )
+    }
+
+    @Test
+    fun restoredSetupStateClampsExcessVengeuseCount() {
+        savedStateHandle[UndercoverViewModel.SETUP_STATE_KEY] = SetupUiState(
+            playerNames = List(6) { "Joueur ${it + 1}" },
+            vengeuseCount = 7
+        )
+
+        val restored = UndercoverViewModel(
+            savedStateHandle,
+            UndercoverGameEngine(Random(1))
+        )
+
+        assertEquals(1, restored.setupUiState.vengeuseCount)
+    }
+
+    @Test
+    fun rematchKeepsAvengerEnabled() {
+        viewModel.addPlayer()
+        viewModel.onVengeuseCountChange(1)
+        viewModel.startGame()
+        val firstState = viewModel.gameState!!
+
+        viewModel.rematch(firstState)
+
+        assertEquals(1, viewModel.gameState!!.players.count { it.isAvenger })
+    }
+
+    @Test
+    fun avengerVengeanceThroughViewModel() {
+        viewModel.addPlayer() // 5 joueurs : le rôle est débloqué.
+        viewModel.onVengeuseCountChange(1)
+        viewModel.startGame()
+        var state = viewModel.gameState!!
+        val avenger = state.players.single { it.isAvenger }
+        while (state.phase != GamePhase.VOTE) {
+            when (state.phase) {
+                GamePhase.WORD_HANDOFF -> viewModel.onRevealWord(state)
+                GamePhase.WORD_REVEAL -> viewModel.onWordHidden(state)
+                GamePhase.CLUE -> viewModel.onClueSubmitted(state)
+                GamePhase.VOTE_HANDOFF -> viewModel.onVotingStarted(state)
+                else -> error("Phase inattendue : ${state.phase}")
+            }
+            state = viewModel.gameState!!
+        }
+
+        // Tout le monde vote contre la Vengeuse, qui vote pour un autre.
+        while (state.phase == GamePhase.VOTE || state.phase == GamePhase.VOTE_HANDOFF) {
+            if (state.phase == GamePhase.VOTE_HANDOFF) {
+                viewModel.onVotingStarted(state)
+            } else {
+                val suspect = if (state.activePlayerId == avenger.id) {
+                    state.activePlayers.first { it.id != avenger.id }
+                } else {
+                    avenger
+                }
+                viewModel.onVote(state, suspect.id)
+            }
+            state = viewModel.gameState!!
+        }
+
+        // La vengeance se déclenche immédiatement.
+        assertEquals(GamePhase.VENGEANCE, state.phase)
+        assertEquals(avenger.id, state.activePlayerId)
+        assertTrue(state.playerById(avenger.id).eliminated)
+
+        // La Vengeuse désigne sa victime : double élimination révélée.
+        val victim = state.activePlayers.first()
+        viewModel.onAvengerVengeance(state, victim.id)
+        val result = viewModel.gameState!!
+
+        assertEquals(avenger.id, result.eliminatedPlayerId)
+        assertEquals(victim.id, result.vengeanceVictimId)
+        assertTrue(result.playerById(avenger.id).eliminated)
+        assertTrue(result.playerById(victim.id).eliminated)
+        assertTrue(
+            result.phase == GamePhase.ROUND_RESULT || result.phase == GamePhase.GAME_OVER
+        )
+        assertEquals(
+            result,
+            savedStateHandle.get<GameState>(UndercoverViewModel.GAME_STATE_KEY)
+        )
+    }
+
     private fun advanceToClue(): GameState {
         var state = viewModel.gameState!!
         while (state.phase != GamePhase.CLUE) {

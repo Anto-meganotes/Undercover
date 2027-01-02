@@ -178,12 +178,14 @@ private fun SetupScreen(
                 goddessCount = state.goddessCount,
                 loversCount = state.loversCount,
                 memeCount = state.memeCount,
+                vengeuseCount = state.vengeuseCount,
                 playerCount = state.playerNames.size,
                 onUndercoverChange = viewModel::onUndercoverCountChange,
                 onWhiteChange = viewModel::onWhiteCountChange,
                 onGoddessChange = viewModel::onGoddessCountChange,
                 onLoversChange = viewModel::onLoversCountChange,
-                onMemeChange = viewModel::onMemeCountChange
+                onMemeChange = viewModel::onMemeCountChange,
+                onVengeuseChange = viewModel::onVengeuseCountChange
             )
         }
         item {
@@ -361,12 +363,14 @@ private fun RolesCard(
     goddessCount: Int,
     loversCount: Int,
     memeCount: Int,
+    vengeuseCount: Int,
     playerCount: Int,
     onUndercoverChange: (Int) -> Unit,
     onWhiteChange: (Int) -> Unit,
     onGoddessChange: (Int) -> Unit,
     onLoversChange: (Int) -> Unit,
-    onMemeChange: (Int) -> Unit
+    onMemeChange: (Int) -> Unit,
+    onVengeuseChange: (Int) -> Unit
 ) {
     val maxSpecial = (playerCount - 1).coerceAtLeast(1)
     val maxWhite = (maxSpecial - undercoverCount).coerceAtLeast(0)
@@ -424,13 +428,27 @@ private fun RolesCard(
                 max = 1,
                 onChange = onMemeChange
             )
+            RoleStepper(
+                emoji = "🔥",
+                label = "La Vengeuse",
+                description = "Éliminée, elle désigne immédiatement un autre joueur, éliminé avec elle.",
+                count = vengeuseCount,
+                min = 0,
+                max = if (playerCount >= UndercoverGameEngine.MIN_PLAYERS_FOR_VENGEANCE) 1 else 0,
+                onChange = onVengeuseChange
+            )
             Text(
                 text = "${playerCount - undercoverCount - whiteCount} civils • au moins 1 civil requis" +
-                    if (playerCount < UndercoverGameEngine.MIN_PLAYERS_FOR_LOVERS) {
+                    (if (playerCount < UndercoverGameEngine.MIN_PLAYERS_FOR_LOVERS) {
                         " • Amoureux dès ${UndercoverGameEngine.MIN_PLAYERS_FOR_LOVERS} joueurs"
                     } else {
                         ""
-                    },
+                    }) +
+                    (if (playerCount < UndercoverGameEngine.MIN_PLAYERS_FOR_VENGEANCE) {
+                        " • Vengeuse dès ${UndercoverGameEngine.MIN_PLAYERS_FOR_VENGEANCE} joueurs"
+                    } else {
+                        ""
+                    }),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -528,6 +546,11 @@ private fun GameScreen(
         GamePhase.GODDESS_VERDICT -> GoddessVerdictScreen(
             state = state,
             onCondemn = { suspectId -> viewModel.onGoddessCondemn(state, suspectId) },
+            modifier = modifier
+        )
+        GamePhase.VENGEANCE -> AvengerVengeanceScreen(
+            state = state,
+            onVengeance = { victimId -> viewModel.onAvengerVengeance(state, victimId) },
             modifier = modifier
         )
         GamePhase.ROUND_RESULT -> RoundResultScreen(
@@ -667,6 +690,15 @@ private fun WordRevealScreen(
         if (player.isMeme) {
             Text(
                 text = "🎭 Tu es Mr. Meme : à ton tour d’indice, donne ton indice en gestes ou mimiques uniquement, sans parler.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.primary,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(bottom = 20.dp)
+            )
+        }
+        if (player.isAvenger) {
+            Text(
+                text = "🔥 Tu es la Vengeuse : si tu es éliminée, tu désignes immédiatement un autre joueur, qui est éliminé avec toi.",
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.primary,
                 textAlign = TextAlign.Center,
@@ -868,6 +900,77 @@ private fun GoddessVerdictScreen(
 }
 
 @Composable
+private fun AvengerVengeanceScreen(
+    state: GameState,
+    onVengeance: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var selectedId by remember(state.activePlayerId) { mutableStateOf<Int?>(null) }
+    ScrollingGameContent(modifier = modifier) {
+        Text(
+            text = "LA VENGEANCE",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary
+        )
+        Text(
+            text = "${state.activePlayer.name} emporte quelqu’un avec elle",
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center
+        )
+        Text(
+            text = "Éliminée, ${state.activePlayer.name} était la Vengeuse : passe-lui l’appareil, " +
+                "elle désigne immédiatement le joueur éliminé avec elle. Son choix sera révélé à tous.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
+        )
+        // La Vengeuse est éliminée : seuls les joueurs encore en jeu peuvent
+        // être désignés.
+        state.activePlayers.forEach { player ->
+            val selected = selectedId == player.id
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { selectedId = player.id },
+                border = if (selected) {
+                    BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+                } else {
+                    null
+                },
+                colors = CardDefaults.cardColors(
+                    containerColor = if (selected) {
+                        MaterialTheme.colorScheme.secondaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant
+                    }
+                )
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RadioButton(
+                        selected = selected,
+                        onClick = { selectedId = player.id }
+                    )
+                    Text(
+                        text = player.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+        PrimaryButton(
+            label = "Éliminer ce joueur avec elle",
+            onClick = { selectedId?.let(onVengeance) },
+            enabled = selectedId != null
+        )
+    }
+}
+
+@Composable
 private fun RoundResultScreen(
     state: GameState,
     onNextRound: () -> Unit,
@@ -901,6 +1004,16 @@ private fun RoundResultScreen(
             val partner = state.playerById(partnerId)
             Text(
                 text = "💔 ${partner.name} est éliminé aussi : ${eliminatedPlayer?.name} et ${partner.name} étaient les Amoureux, et leur lien est désormais révélé !",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.primary,
+                textAlign = TextAlign.Center
+            )
+        }
+        // Règle de la Vengeuse : la victime de la vengeance est révélée.
+        state.vengeanceVictimId?.let { victimId ->
+            val victim = state.playerById(victimId)
+            Text(
+                text = "🔥 ${victim.name} est éliminé aussi : ${eliminatedPlayer?.name} était la Vengeuse, et elle l’emporte avec elle !",
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.primary,
                 textAlign = TextAlign.Center
@@ -1026,6 +1139,18 @@ private fun GameOverScreen(
                 textAlign = TextAlign.Center
             )
         }
+        // Règle de la Vengeuse : la victime de la vengeance reste révélée
+        // en fin de partie.
+        state.vengeanceVictimId?.let { victimId ->
+            val victim = state.playerById(victimId)
+            val avenger = state.eliminatedPlayerId?.let(state::playerById)
+            Text(
+                text = "🔥 ${victim.name} a suivi ${avenger?.name} dans la mort : c’était la Vengeuse, et sa vengeance est révélée.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.primary,
+                textAlign = TextAlign.Center
+            )
+        }
         Card(
             colors = CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.primaryContainer
@@ -1093,7 +1218,8 @@ private fun GameOverScreen(
                                     else -> "😇 Civil"
                                 } + (if (player.isGoddess) " ⚖️" else "") +
                                     (if (player.isLover) " 💕" else "") +
-                                    (if (player.isMeme) " 🎭" else ""),
+                                    (if (player.isMeme) " 🎭" else "") +
+                                    (if (player.isAvenger) " 🔥" else ""),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = if (player.isUndercover) {
                                     MaterialTheme.colorScheme.primary

@@ -13,7 +13,8 @@ class UndercoverGameEngine(
         whiteCount: Int = DEFAULT_WHITE_COUNT,
         goddessCount: Int = DEFAULT_GODDESS_COUNT,
         loversCount: Int = DEFAULT_LOVERS_COUNT,
-        memeCount: Int = DEFAULT_MEME_COUNT
+        memeCount: Int = DEFAULT_MEME_COUNT,
+        vengeanceCount: Int = DEFAULT_VENGEANCE_COUNT
     ): GameState {
         val names = playerNames.map { it.trim() }
         require(names.size in MIN_PLAYERS..MAX_PLAYERS) {
@@ -48,6 +49,12 @@ class UndercoverGameEngine(
         }
         require(memeCount in 0..1) {
             "Mr. Meme est un rôle unique (0 ou 1)."
+        }
+        require(vengeanceCount in 0..1) {
+            "La Vengeuse est un rôle unique (0 ou 1)."
+        }
+        require(vengeanceCount == 0 || names.size >= MIN_PLAYERS_FOR_VENGEANCE) {
+            "La Vengeuse nécessite au moins $MIN_PLAYERS_FOR_VENGEANCE joueurs."
         }
         require(undercoverCount + whiteCount < names.size) {
             "Il doit rester au moins un civil (${names.size} joueurs, ${undercoverCount + whiteCount} rôles spéciaux)."
@@ -120,6 +127,12 @@ class UndercoverGameEngine(
         // uniquement en gestes, sans parler (contrainte d'honneur affichée
         // par l'écran d'indice, voir Player.isMeme).
         val memeId = if (memeCount == 1) names.indices.random(random) else null
+        // La Vengeuse : un pouvoir confié à l'un des joueurs, quel que soit
+        // son rôle (civil, Undercover ou Mister White) — elle conserve son
+        // mot et son camp. Éliminée par le vote ou par la Déesse, elle
+        // désigne immédiatement un autre joueur, éliminé avec elle (voir
+        // applyElimination et avengerVengeance).
+        val avengerId = if (vengeanceCount == 1) names.indices.random(random) else null
         val players = names.mapIndexed { index, name ->
             val isUndercover = index in undercoverIds
             val isWhite = index in whiteIds
@@ -135,7 +148,8 @@ class UndercoverGameEngine(
                 isWhite = isWhite,
                 isGoddess = index == goddessId,
                 isLover = index in loverIds,
-                isMeme = index == memeId
+                isMeme = index == memeId,
+                isAvenger = index == avengerId
             )
         }
 
@@ -240,6 +254,40 @@ class UndercoverGameEngine(
         return applyElimination(state, suspectId)
     }
 
+    /**
+     * Règle de la Vengeuse : éliminée, elle désigne immédiatement UNE autre
+     * personne, éliminée avec elle. La victime est une élimination en chaîne
+     * (comme le partenaire amoureux) : elle n'a pas de dernière chance, même
+     * si elle est Mister White ou le dernier Undercover. Après la double
+     * élimination, les règles de victoire habituelles s'appliquent — si la
+     * victime emportée était le dernier Undercover, la partie s'arrête
+     * aussitôt (victoire des civils, ou d'un Mister White survivant).
+     *
+     * Le rôle de la Vengeuse est révélé dès cette phase ; l'identité de la
+     * victime est mémorisée (vengeanceVictimId) pour la révélation de
+     * l'écran de résultat.
+     */
+    fun avengerVengeance(state: GameState, victimId: Int): GameState {
+        requirePhase(state, GamePhase.VENGEANCE)
+        val avengerId = state.activePlayerId
+        require(victimId != avengerId) {
+            "La Vengeuse est déjà éliminée : elle désigne un autre joueur."
+        }
+        require(state.activePlayers.any { it.id == victimId }) {
+            "Ce joueur ne participe plus à la partie."
+        }
+        val result = applyElimination(state, victimId, isChainElimination = true)
+        // L'écran de résultat désigne la Vengeuse comme la victime du vote :
+        // on restaure son identifiant, on conserve la révélation du lien
+        // amoureux le cas échéant et on mémorise la victime pour la
+        // révélation de la vengeance.
+        return result.copy(
+            eliminatedPlayerId = avengerId,
+            eliminatedLoverId = result.eliminatedLoverId ?: state.eliminatedLoverId,
+            vengeanceVictimId = victimId
+        )
+    }
+
     fun nextRound(state: GameState): GameState {
         requirePhase(state, GamePhase.ROUND_RESULT)
         return state.copy(
@@ -249,6 +297,7 @@ class UndercoverGameEngine(
             votes = emptyMap(),
             eliminatedPlayerId = null,
             eliminatedLoverId = null,
+            vengeanceVictimId = null,
             voteTie = false
         )
     }
@@ -362,9 +411,10 @@ class UndercoverGameEngine(
     }
 
     /**
-     * Élimine le joueur désigné et enchaîne sur la phase appropriée : dernière
-     * chance d'un Mister White ou du dernier Undercover, victoire si les
-     * civils ne sont plus majoritaires, sinon résultat de manche.
+     * Élimine le joueur désigné et enchaîne sur la phase appropriée : vengeance
+     * de la Vengeuse, dernière chance d'un Mister White ou du dernier
+     * Undercover, victoire si les civils ne sont plus majoritaires, sinon
+     * résultat de manche.
      *
      * Règle des Amoureux : si le joueur éliminé est amoureux, son partenaire
      * est éliminé automatiquement dans la foulée et leur lien est révélé
@@ -372,8 +422,21 @@ class UndercoverGameEngine(
      * dernière chance : seule la victime du vote (ou de la Déesse) en
      * bénéficie. Si ce lien emporte le dernier Undercover, la partie s'arrête
      * aussitôt (victoire des civils, ou d'un Mister White survivant).
+     *
+     * Règle de la Vengeuse : si le joueur éliminé est la Vengeuse, sa
+     * vengeance se déclenche immédiatement (phase VENGEANCE) — elle désigne
+     * un autre joueur, éliminé avec elle (voir avengerVengeance). La
+     * vengeance est prioritaire sur sa propre dernière chance (Mister White
+     * ou dernier Undercover) et ne se déclenche que pour la victime directe
+     * du vote ou du verdict de la Déesse, jamais pour une élimination en
+     * chaîne (isChainElimination) : ni le partenaire amoureux, ni la victime
+     * d'une vengeance ne déclenchent de pouvoir.
      */
-    private fun applyElimination(state: GameState, eliminatedId: Int): GameState {
+    private fun applyElimination(
+        state: GameState,
+        eliminatedId: Int,
+        isChainElimination: Boolean = false
+    ): GameState {
         var players = state.players.map { player ->
             if (player.id == eliminatedId) player.copy(eliminated = true) else player
         }
@@ -392,9 +455,26 @@ class UndercoverGameEngine(
             }
         }
 
+        // La vengeance est immédiate : elle remplace la propre dernière
+        // chance de la Vengeuse. Sans autre joueur encore en jeu, il n'y a
+        // personne à désigner : on applique les règles de victoire
+        // habituelles.
+        if (!isChainElimination && eliminatedPlayer.isAvenger && players.any { !it.eliminated }) {
+            return state.copy(
+                phase = GamePhase.VENGEANCE,
+                players = players,
+                activePlayerId = eliminatedId,
+                eliminatedPlayerId = eliminatedId,
+                eliminatedLoverId = eliminatedLoverId,
+                vengeanceVictimId = null,
+                voteTie = false
+            )
+        }
+
         // Un Mister White éliminé a sa dernière chance de deviner le mot des
-        // civils, comme l'Undercover (voir submitFinalGuess).
-        if (eliminatedPlayer.isWhite) {
+        // civils, comme l'Undercover (voir submitFinalGuess) — jamais lors
+        // d'une élimination en chaîne.
+        if (!isChainElimination && eliminatedPlayer.isWhite) {
             return state.copy(
                 phase = GamePhase.FINAL_HANDOFF,
                 players = players,
@@ -406,7 +486,7 @@ class UndercoverGameEngine(
         }
 
         val remainingUndercover = players.count { !it.eliminated && it.isUndercover }
-        if (eliminatedPlayer.isUndercover && remainingUndercover == 0) {
+        if (!isChainElimination && eliminatedPlayer.isUndercover && remainingUndercover == 0) {
             return state.copy(
                 phase = GamePhase.FINAL_HANDOFF,
                 players = players,
@@ -452,7 +532,11 @@ class UndercoverGameEngine(
     }
 
     private fun firstActivePlayerId(players: List<Player>): Int =
-        players.first { !it.eliminated }.id
+        // La double élimination de la Vengeuse (avec le lien amoureux) peut
+        // ne laisser aucun joueur actif : la partie est alors terminée et
+        // l'identifiant actif n'est plus lu, on retombe sur le premier
+        // joueur plutôt que de planter.
+        players.firstOrNull { !it.eliminated }?.id ?: players.first().id
 
     private fun requirePhase(state: GameState, expected: GamePhase) {
         require(state.phase == expected) {
@@ -470,7 +554,9 @@ class UndercoverGameEngine(
         const val DEFAULT_GODDESS_COUNT = 0
         const val DEFAULT_LOVERS_COUNT = 0
         const val DEFAULT_MEME_COUNT = 0
+        const val DEFAULT_VENGEANCE_COUNT = 0
         const val MIN_PLAYERS_FOR_LOVERS = 5
+        const val MIN_PLAYERS_FOR_VENGEANCE = 5
         const val WHITE_WORD = "???"
     }
 }

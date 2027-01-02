@@ -1488,5 +1488,516 @@ class UndercoverGameEngineTest {
         assertEquals(GamePhase.VOTE_HANDOFF, state.phase)
     }
 
+    @Test
+    fun startAssignsAvengerWhenEnabled() {
+        val state = engine().start(
+            names.take(6),
+            listOf(themes.first()),
+            vengeanceCount = 1
+        )
+
+        assertEquals(1, state.players.count { it.isAvenger })
+        // La Vengeuse conserve le mot et le camp de son rôle.
+        state.players.forEach { player ->
+            val expectedWord = when {
+                player.isUndercover -> state.pair.undercover
+                player.isWhite -> UndercoverGameEngine.WHITE_WORD
+                else -> state.pair.civilian
+            }
+            assertEquals(expectedWord, player.word)
+        }
+    }
+
+    @Test
+    fun startWithoutAvengerAssignsNone() {
+        val state = engine().start(names.take(6), listOf(themes.first()))
+
+        assertEquals(0, state.players.count { it.isAvenger })
+    }
+
+    @Test
+    fun startRejectsInvalidVengeanceCount() {
+        val gameEngine = engine()
+
+        assertThrows(IllegalArgumentException::class.java) {
+            gameEngine.start(names.take(6), listOf(themes.first()), vengeanceCount = -1)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            gameEngine.start(names.take(6), listOf(themes.first()), vengeanceCount = 2)
+        }
+    }
+
+    @Test
+    fun startRejectsAvengerBelowFivePlayers() {
+        val gameEngine = engine()
+
+        assertThrows(IllegalArgumentException::class.java) {
+            gameEngine.start(names.take(4), listOf(themes.first()), vengeanceCount = 1)
+        }
+        // À 5 joueurs, le rôle est accepté.
+        val state = gameEngine.start(names.take(5), listOf(themes.first()), vengeanceCount = 1)
+        assertEquals(1, state.players.count { it.isAvenger })
+    }
+
+    @Test
+    fun avengerCanComeFromAnyTeam() {
+        // Sur plusieurs graines, le tirage doit parfois désigner un
+        // Undercover, parfois un Mister White, parfois un civil : le rôle
+        // ne dépend pas du camp.
+        var seenUndercoverAvenger = false
+        var seenWhiteAvenger = false
+        var seenCivilianAvenger = false
+        for (seed in 1..200) {
+            val state = UndercoverGameEngine(Random(seed)).start(
+                names.take(6),
+                listOf(themes.first()),
+                undercoverCount = 1,
+                whiteCount = 1,
+                vengeanceCount = 1
+            )
+            val avenger = state.players.single { it.isAvenger }
+            if (avenger.isUndercover) seenUndercoverAvenger = true
+            if (avenger.isWhite) seenWhiteAvenger = true
+            if (!avenger.isUndercover && !avenger.isWhite) seenCivilianAvenger = true
+        }
+        assertTrue(seenUndercoverAvenger)
+        assertTrue(seenWhiteAvenger)
+        assertTrue(seenCivilianAvenger)
+    }
+
+    @Test
+    fun eliminatedAvengerTriggersVengeancePhase() {
+        // 6 joueurs, 1 Undercover : la Vengeuse civile est éliminée par le
+        // vote, sa vengeance se déclenche immédiatement.
+        val (gameEngine, initial) = startWithAvenger { state ->
+            val avenger = state.players.single { it.isAvenger }
+            !avenger.isUndercover && !avenger.isWhite
+        }
+        val voteState = reachVote(gameEngine, initial)
+        val avenger = voteState.players.single { it.isAvenger }
+
+        val result = castVotes(gameEngine, voteState) { currentState, voter ->
+            if (voter.id == avenger.id) {
+                currentState.activePlayers.first { it.id != voter.id }
+            } else {
+                avenger
+            }
+        }
+
+        assertEquals(GamePhase.VENGEANCE, result.phase)
+        assertEquals(avenger.id, result.activePlayerId)
+        assertEquals(avenger.id, result.eliminatedPlayerId)
+        assertTrue(result.playerById(avenger.id).eliminated)
+        assertNull(result.winner)
+        assertNull(result.vengeanceVictimId)
+    }
+
+    @Test
+    fun avengerVengeanceEliminatesDesignatedVictim() {
+        // 6 joueurs, 1 Undercover : éliminée, la Vengeuse désigne un autre
+        // civil ; les civils restent majoritaires (3 contre 1).
+        val (gameEngine, initial) = startWithAvenger { state ->
+            val avenger = state.players.single { it.isAvenger }
+            !avenger.isUndercover && !avenger.isWhite
+        }
+        val voteState = reachVote(gameEngine, initial)
+        val avenger = voteState.players.single { it.isAvenger }
+        val vengeanceState = castVotes(gameEngine, voteState) { currentState, voter ->
+            if (voter.id == avenger.id) {
+                currentState.activePlayers.first { it.id != voter.id }
+            } else {
+                avenger
+            }
+        }
+        assertEquals(GamePhase.VENGEANCE, vengeanceState.phase)
+
+        val victim = vengeanceState.activePlayers.first { !it.isUndercover && !it.isWhite }
+        val result = gameEngine.avengerVengeance(vengeanceState, victim.id)
+
+        assertEquals(GamePhase.ROUND_RESULT, result.phase)
+        assertEquals(avenger.id, result.eliminatedPlayerId)
+        assertEquals(victim.id, result.vengeanceVictimId)
+        assertTrue(result.playerById(avenger.id).eliminated)
+        assertTrue(result.playerById(victim.id).eliminated)
+        assertEquals(4, result.activePlayers.size)
+        assertNull(result.winner)
+
+        // La révélation ne survit pas à la manche suivante, mais les deux
+        // joueurs restent éliminés.
+        val nextRound = gameEngine.nextRound(result)
+        assertNull(nextRound.vengeanceVictimId)
+        assertNull(nextRound.eliminatedPlayerId)
+        assertTrue(nextRound.playerById(avenger.id).eliminated)
+        assertTrue(nextRound.playerById(victim.id).eliminated)
+    }
+
+    @Test
+    fun avengerCannotDesignateHerselfOrAPreviouslyEliminatedPlayer() {
+        val (gameEngine, initial) = startWithAvenger { state ->
+            val avenger = state.players.single { it.isAvenger }
+            !avenger.isUndercover && !avenger.isWhite
+        }
+        val avenger = initial.players.single { it.isAvenger }
+
+        // Manche 1 : un autre civil est éliminé.
+        val firstVote = reachVote(gameEngine, initial)
+        val firstTarget = firstVote.players.first {
+            !it.isUndercover && !it.isWhite && it.id != avenger.id
+        }
+        val firstResult = castVotes(gameEngine, firstVote) { currentState, voter ->
+            if (voter.id == firstTarget.id) {
+                currentState.activePlayers.first { it.id != voter.id }
+            } else {
+                firstTarget
+            }
+        }
+        assertEquals(GamePhase.ROUND_RESULT, firstResult.phase)
+
+        // Manche 2 : la Vengeuse est éliminée à son tour.
+        val secondVote = reachVote(gameEngine, gameEngine.nextRound(firstResult))
+        val vengeanceState = castVotes(gameEngine, secondVote) { currentState, voter ->
+            if (voter.id == avenger.id) {
+                currentState.activePlayers.first { it.id != voter.id }
+            } else {
+                avenger
+            }
+        }
+        assertEquals(GamePhase.VENGEANCE, vengeanceState.phase)
+
+        // Ni elle-même (déjà éliminée), ni un joueur déjà éliminé, ni une
+        // action hors phase VENGEANCE.
+        assertThrows(IllegalArgumentException::class.java) {
+            gameEngine.avengerVengeance(vengeanceState, avenger.id)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            gameEngine.avengerVengeance(vengeanceState, firstTarget.id)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            gameEngine.avengerVengeance(secondVote, firstTarget.id)
+        }
+    }
+
+    @Test
+    fun vengeanceVictimGetsNoLastChance() {
+        // 6 joueurs : 1 Undercover, 1 White, 4 civils dont la Vengeuse.
+        // Éliminée, elle désigne le Mister White : celui-ci est éliminé en
+        // chaîne, sans dernière chance (comme le partenaire amoureux).
+        val (gameEngine, initial) = startWithAvenger(whiteCount = 1) { state ->
+            val avenger = state.players.single { it.isAvenger }
+            !avenger.isUndercover && !avenger.isWhite
+        }
+        val voteState = reachVote(gameEngine, initial)
+        val avenger = voteState.players.single { it.isAvenger }
+        val white = voteState.players.single { it.isWhite }
+        val vengeanceState = castVotes(gameEngine, voteState) { currentState, voter ->
+            if (voter.id == avenger.id) {
+                currentState.activePlayers.first { it.id != voter.id }
+            } else {
+                avenger
+            }
+        }
+        assertEquals(GamePhase.VENGEANCE, vengeanceState.phase)
+
+        val result = gameEngine.avengerVengeance(vengeanceState, white.id)
+
+        // Pas de FINAL_HANDOFF pour la victime : il reste 1 Undercover et
+        // 3 civils, les civils sont majoritaires, la partie continue.
+        assertEquals(GamePhase.ROUND_RESULT, result.phase)
+        assertEquals(avenger.id, result.eliminatedPlayerId)
+        assertEquals(white.id, result.vengeanceVictimId)
+        assertTrue(result.playerById(white.id).eliminated)
+        assertNull(result.winner)
+    }
+
+    @Test
+    fun avengerWhiteLastChanceIsReplacedByVengeance() {
+        // La Vengeuse est ici Mister White : éliminée, sa vengeance est
+        // immédiate et prioritaire sur sa dernière chance de deviner le mot.
+        val (gameEngine, initial) = startWithAvenger(whiteCount = 1) { state ->
+            state.players.single { it.isAvenger }.isWhite
+        }
+        val voteState = reachVote(gameEngine, initial)
+        val avenger = voteState.players.single { it.isAvenger }
+        assertTrue(avenger.isWhite)
+
+        val result = castVotes(gameEngine, voteState) { currentState, voter ->
+            if (voter.id == avenger.id) {
+                currentState.activePlayers.first { it.id != voter.id }
+            } else {
+                avenger
+            }
+        }
+
+        assertEquals(GamePhase.VENGEANCE, result.phase)
+        assertEquals(avenger.id, result.activePlayerId)
+        assertTrue(result.playerById(avenger.id).eliminated)
+    }
+
+    @Test
+    fun avengerLastUndercoverLastChanceIsReplacedByVengeance() {
+        // La Vengeuse est ici l'unique Undercover : éliminée, sa vengeance
+        // remplace sa dernière chance de deviner le mot des civils.
+        val (gameEngine, initial) = startWithAvenger { state ->
+            state.players.single { it.isAvenger }.isUndercover
+        }
+        val voteState = reachVote(gameEngine, initial)
+        val avenger = voteState.players.single { it.isAvenger }
+        assertTrue(avenger.isUndercover)
+
+        val result = castVotes(gameEngine, voteState) { currentState, voter ->
+            if (voter.id == avenger.id) {
+                currentState.activePlayers.first { it.id != voter.id }
+            } else {
+                avenger
+            }
+        }
+
+        assertEquals(GamePhase.VENGEANCE, result.phase)
+        assertEquals(avenger.id, result.activePlayerId)
+        assertTrue(result.playerById(avenger.id).eliminated)
+    }
+
+    @Test
+    fun vengeanceTakingLastUndercoverEndsGame() {
+        // 6 joueurs : 1 Undercover, 5 civils dont la Vengeuse. Éliminée,
+        // elle désigne l'Undercover : plus aucun infiltré en jeu, les
+        // civils gagnent aussitôt.
+        val (gameEngine, initial) = startWithAvenger { state ->
+            val avenger = state.players.single { it.isAvenger }
+            !avenger.isUndercover && !avenger.isWhite
+        }
+        val voteState = reachVote(gameEngine, initial)
+        val avenger = voteState.players.single { it.isAvenger }
+        val undercover = voteState.players.single { it.isUndercover }
+        val vengeanceState = castVotes(gameEngine, voteState) { currentState, voter ->
+            if (voter.id == avenger.id) {
+                currentState.activePlayers.first { it.id != voter.id }
+            } else {
+                avenger
+            }
+        }
+        assertEquals(GamePhase.VENGEANCE, vengeanceState.phase)
+
+        val result = gameEngine.avengerVengeance(vengeanceState, undercover.id)
+
+        assertEquals(GamePhase.GAME_OVER, result.phase)
+        assertEquals(Winner.CIVILIANS, result.winner)
+        assertEquals(avenger.id, result.eliminatedPlayerId)
+        assertEquals(undercover.id, result.vengeanceVictimId)
+        assertTrue(result.playerById(undercover.id).eliminated)
+    }
+
+    @Test
+    fun vengeanceCanLeaveNoActivePlayerWithoutCrashing() {
+        // 5 joueurs : la Vengeuse est amoureuse, son partenaire aussi, et
+        // l'unique Undercover n'est pas amoureux. Aux deux premières
+        // manches les deux autres civils sont éliminés ; à la troisième, le
+        // vote emporte la Vengeuse : le lien emporte son partenaire, puis sa
+        // vengeance désigne le dernier joueur. Plus personne n'est actif :
+        // la partie s'arrête sans planter (victoire des civils).
+        val (gameEngine, initial) = startWithAvenger(
+            playerCount = 5,
+            loversCount = 1
+        ) { state ->
+            val avenger = state.players.single { it.isAvenger }
+            val undercover = state.players.single { it.isUndercover }
+            avenger.isLover && !avenger.isUndercover && !undercover.isLover
+        }
+        val avenger = initial.players.single { it.isAvenger }
+        val partner = initial.players.first { it.isLover && it.id != avenger.id }
+        val undercover = initial.players.single { it.isUndercover }
+        val civilians = initial.players.filter { !it.isLover && !it.isUndercover }
+        assertEquals(2, civilians.size)
+
+        // Manches 1 et 2 : les deux civils non amoureux sont éliminés.
+        var state = initial
+        civilians.forEach { target ->
+            val voteState = reachVote(gameEngine, state)
+            val result = castVotes(gameEngine, voteState) { currentState, voter ->
+                if (voter.id == target.id) {
+                    currentState.activePlayers.first { it.id != voter.id }
+                } else {
+                    target
+                }
+            }
+            assertEquals(GamePhase.ROUND_RESULT, result.phase)
+            state = gameEngine.nextRound(result)
+        }
+
+        // Manche 3 : il ne reste que la Vengeuse, son partenaire et
+        // l'Undercover.
+        val voteState = reachVote(gameEngine, state)
+        assertEquals(
+            setOf(avenger.id, partner.id, undercover.id),
+            voteState.activePlayers.map { it.id }.toSet()
+        )
+        val vengeanceState = castVotes(gameEngine, voteState) { currentState, voter ->
+            if (voter.id == avenger.id) {
+                currentState.activePlayers.first { it.id != voter.id }
+            } else {
+                avenger
+            }
+        }
+        assertEquals(GamePhase.VENGEANCE, vengeanceState.phase)
+        // Le lien amoureux a déjà emporté le partenaire.
+        assertEquals(partner.id, vengeanceState.eliminatedLoverId)
+
+        val result = gameEngine.avengerVengeance(vengeanceState, undercover.id)
+
+        assertEquals(GamePhase.GAME_OVER, result.phase)
+        assertEquals(Winner.CIVILIANS, result.winner)
+        assertTrue(result.players.all { it.eliminated })
+        assertEquals(avenger.id, result.eliminatedPlayerId)
+        assertEquals(undercover.id, result.vengeanceVictimId)
+        // La révélation du lien amoureux survit à la vengeance.
+        assertEquals(partner.id, result.eliminatedLoverId)
+    }
+
+    @Test
+    fun goddessCondemnationOfAvengerTriggersVengeance() {
+        // 5 joueurs, Déesse et Vengeuse : égalité complète, la Déesse
+        // condamne la Vengeuse, dont la vengeance se déclenche aussitôt.
+        val (gameEngine, initial) = startWithAvenger(
+            playerCount = 5,
+            goddessCount = 1
+        ) { true }
+        val voteState = reachVote(gameEngine, initial)
+        val avenger = voteState.players.single { it.isAvenger }
+        val handoffState = castCyclicVotes(gameEngine, voteState)
+        assertEquals(GamePhase.GODDESS_HANDOFF, handoffState.phase)
+
+        val verdictState = gameEngine.goddessVerdictStarted(handoffState)
+        val result = gameEngine.goddessCondemn(verdictState, avenger.id)
+
+        assertEquals(GamePhase.VENGEANCE, result.phase)
+        assertEquals(avenger.id, result.activePlayerId)
+        assertEquals(avenger.id, result.eliminatedPlayerId)
+        assertTrue(result.playerById(avenger.id).eliminated)
+    }
+
+    @Test
+    fun vengeanceScreenIsNotConcealedWhenAppIsBackgrounded() {
+        // Le choix de la vengeance est public (il est révélé à tous dès
+        // qu'il est fait) : la mise en arrière-plan ne change pas la phase,
+        // contrairement aux écrans réellement privés.
+        val (gameEngine, initial) = startWithAvenger { state ->
+            val avenger = state.players.single { it.isAvenger }
+            !avenger.isUndercover && !avenger.isWhite
+        }
+        val voteState = reachVote(gameEngine, initial)
+        val avenger = voteState.players.single { it.isAvenger }
+        val vengeanceState = castVotes(gameEngine, voteState) { currentState, voter ->
+            if (voter.id == avenger.id) {
+                currentState.activePlayers.first { it.id != voter.id }
+            } else {
+                avenger
+            }
+        }
+        assertEquals(GamePhase.VENGEANCE, vengeanceState.phase)
+
+        val concealedState = gameEngine.concealPrivateScreen(vengeanceState)
+
+        assertEquals(GamePhase.VENGEANCE, concealedState.phase)
+        assertEquals(avenger.id, concealedState.activePlayerId)
+    }
+
+    @Test
+    fun avengerChainEliminatedAsLoverDoesNotTriggerVengeance() {
+        // La Vengeuse est amoureuse : son partenaire est éliminé par le
+        // vote et le lien l'emporte en chaîne. Une élimination en chaîne ne
+        // déclenche pas sa vengeance (suggestion de la relecture de
+        // l'unité 1).
+        val (gameEngine, initial) = startWithAvenger(loversCount = 1) { state ->
+            val avenger = state.players.single { it.isAvenger }
+            val partner = state.players.first { it.isLover && it.id != avenger.id }
+            avenger.isLover && !avenger.isUndercover && !partner.isUndercover
+        }
+        val voteState = reachVote(gameEngine, initial)
+        val avenger = voteState.players.single { it.isAvenger }
+        val partner = voteState.players.first { it.isLover && it.id != avenger.id }
+
+        val result = castVotes(gameEngine, voteState) { currentState, voter ->
+            if (voter.id == partner.id) {
+                currentState.activePlayers.first { it.id != voter.id }
+            } else {
+                partner
+            }
+        }
+
+        // Pas de phase VENGEANCE : les deux amoureux sont éliminés, il
+        // reste 1 Undercover et 3 civils, la partie continue.
+        assertEquals(GamePhase.ROUND_RESULT, result.phase)
+        assertEquals(partner.id, result.eliminatedPlayerId)
+        assertEquals(avenger.id, result.eliminatedLoverId)
+        assertTrue(result.playerById(avenger.id).eliminated)
+        assertNull(result.vengeanceVictimId)
+    }
+
+    @Test
+    fun vengeanceVictimLoverAlsoChainsHerPartner() {
+        // La victime désignée par la Vengeuse est amoureuse : le lien
+        // emporte aussi son partenaire, et la révélation du lien est
+        // conservée (suggestion de la relecture de l'unité 1).
+        val (gameEngine, initial) = startWithAvenger(loversCount = 1) { state ->
+            val avenger = state.players.single { it.isAvenger }
+            !avenger.isLover && !avenger.isUndercover &&
+                state.players.filter { it.isLover }.all { !it.isUndercover }
+        }
+        val voteState = reachVote(gameEngine, initial)
+        val avenger = voteState.players.single { it.isAvenger }
+        val vengeanceState = castVotes(gameEngine, voteState) { currentState, voter ->
+            if (voter.id == avenger.id) {
+                currentState.activePlayers.first { it.id != voter.id }
+            } else {
+                avenger
+            }
+        }
+        assertEquals(GamePhase.VENGEANCE, vengeanceState.phase)
+
+        val victim = vengeanceState.activePlayers.first { it.isLover }
+        val partner = vengeanceState.players.first { it.isLover && it.id != victim.id }
+        val result = gameEngine.avengerVengeance(vengeanceState, victim.id)
+
+        // Triple élimination : la Vengeuse, sa victime et le partenaire de
+        // celle-ci. Il reste 1 Undercover et 2 civils : la partie continue.
+        assertEquals(GamePhase.ROUND_RESULT, result.phase)
+        assertEquals(avenger.id, result.eliminatedPlayerId)
+        assertEquals(victim.id, result.vengeanceVictimId)
+        assertEquals(partner.id, result.eliminatedLoverId)
+        assertTrue(result.playerById(victim.id).eliminated)
+        assertTrue(result.playerById(partner.id).eliminated)
+        assertEquals(3, result.activePlayers.size)
+        assertNull(result.winner)
+    }
+
+    /**
+     * Cherche une graine dont le tirage de la Vengeuse satisfait le
+     * prédicat, pour tester des configurations de camps précis sans les
+     * figer.
+     */
+    private fun startWithAvenger(
+        playerCount: Int = 6,
+        undercoverCount: Int = 1,
+        whiteCount: Int = 0,
+        goddessCount: Int = 0,
+        loversCount: Int = 0,
+        predicate: (GameState) -> Boolean
+    ): Pair<UndercoverGameEngine, GameState> {
+        for (seed in 1..5000) {
+            val gameEngine = UndercoverGameEngine(Random(seed))
+            val state = gameEngine.start(
+                names.take(playerCount),
+                listOf(themes.first()),
+                undercoverCount = undercoverCount,
+                whiteCount = whiteCount,
+                goddessCount = goddessCount,
+                loversCount = loversCount,
+                vengeanceCount = 1
+            )
+            if (predicate(state)) return gameEngine to state
+        }
+        error("Aucune graine ne satisfait le prédicat")
+    }
+
     private fun engine() = UndercoverGameEngine(Random(42))
 }
