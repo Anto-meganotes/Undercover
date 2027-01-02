@@ -6,6 +6,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertThrows
 import org.junit.Test
@@ -49,6 +50,91 @@ class UndercoverGameEngineTest {
         assertEquals(state.players.map { it.id }, revealedIds)
         assertEquals(GamePhase.CLUE, state.phase)
         assertEquals(state.players.first().id, state.activePlayerId)
+    }
+
+    @Test
+    fun rapidDoubleActionOnAdvancedStateIsASafeNoOp() {
+        // Régression (double-clic rapide) : rejouer une transition sur un
+        // état déjà avancé doit être un no-op idempotent (état inchangé,
+        // aucune exception) et non une IllegalArgumentException.
+        val gameEngine = engine()
+        val initial = gameEngine.start(names.take(4), listOf(themes.first()))
+
+        // revealWord rejoué sur l'état avancé (WORD_REVEAL).
+        val revealed = gameEngine.revealWord(initial)
+        assertEquals(GamePhase.WORD_REVEAL, revealed.phase)
+        assertSame(revealed, gameEngine.revealWord(revealed))
+
+        // wordHidden rejoué sur l'état avancé (WORD_HANDOFF du joueur
+        // suivant), et clueSubmitted hors de sa phase CLUE.
+        val hidden = gameEngine.wordHidden(revealed)
+        assertEquals(GamePhase.WORD_HANDOFF, hidden.phase)
+        assertSame(hidden, gameEngine.wordHidden(hidden))
+        assertSame(hidden, gameEngine.clueSubmitted(hidden))
+
+        // votingStarted rejoué sur l'état avancé (VOTE) ; revealWord et
+        // nextRound hors de leur phase.
+        val voteState = reachVote(gameEngine, initial)
+        assertEquals(GamePhase.VOTE, voteState.phase)
+        assertSame(voteState, gameEngine.votingStarted(voteState))
+        assertSame(voteState, gameEngine.revealWord(voteState))
+        assertSame(voteState, gameEngine.nextRound(voteState))
+
+        // vote rejoué sur l'état avancé à chaque tour : no-op. Tout le
+        // monde vote pour le même civil, éliminé sans faire basculer la
+        // partie (il reste 2 civils contre 1 Undercover).
+        val target = voteState.activePlayers.first { !it.isUndercover && !it.isWhite }
+        var state = voteState
+        while (state.phase == GamePhase.VOTE) {
+            val suspect = if (state.activePlayerId == target.id) {
+                state.activePlayers.first { it.id != target.id }
+            } else {
+                target
+            }
+            val advanced = gameEngine.vote(state, suspect.id)
+            assertSame(advanced, gameEngine.vote(advanced, suspect.id))
+            state = if (advanced.phase == GamePhase.VOTE_HANDOFF) {
+                gameEngine.votingStarted(advanced)
+            } else {
+                advanced
+            }
+        }
+        assertEquals(GamePhase.ROUND_RESULT, state.phase)
+        assertEquals(target.id, state.eliminatedPlayerId)
+
+        // nextRound rejoué sur l'état avancé (CLUE) : no-op.
+        val round2 = gameEngine.nextRound(state)
+        assertEquals(GamePhase.CLUE, round2.phase)
+        assertSame(round2, gameEngine.nextRound(round2))
+
+        // Manche 2 : tout le monde vote contre l'Undercover, dernier
+        // infiltré éliminé -> FINAL_HANDOFF.
+        val undercover = round2.players.single { it.isUndercover }
+        var finalHandoff = reachVote(gameEngine, round2)
+        while (finalHandoff.phase == GamePhase.VOTE || finalHandoff.phase == GamePhase.VOTE_HANDOFF) {
+            finalHandoff = if (finalHandoff.phase == GamePhase.VOTE_HANDOFF) {
+                gameEngine.votingStarted(finalHandoff)
+            } else {
+                val suspect = if (finalHandoff.activePlayerId == undercover.id) {
+                    finalHandoff.activePlayers.first { it.id != undercover.id }
+                } else {
+                    undercover
+                }
+                gameEngine.vote(finalHandoff, suspect.id)
+            }
+        }
+        assertEquals(GamePhase.FINAL_HANDOFF, finalHandoff.phase)
+
+        // finalGuessStarted rejoué sur l'état avancé (FINAL_GUESS) : no-op.
+        val guessState = gameEngine.finalGuessStarted(finalHandoff)
+        assertEquals(GamePhase.FINAL_GUESS, guessState.phase)
+        assertSame(guessState, gameEngine.finalGuessStarted(guessState))
+
+        // submitFinalGuess rejoué sur l'état avancé (GAME_OVER) : no-op.
+        val wrongGuess = guessState.finalOptions.first { it != guessState.pair.civilian }
+        val gameOver = gameEngine.submitFinalGuess(guessState, wrongGuess)
+        assertEquals(GamePhase.GAME_OVER, gameOver.phase)
+        assertSame(gameOver, gameEngine.submitFinalGuess(gameOver, wrongGuess))
     }
 
     @Test
@@ -759,6 +845,30 @@ class UndercoverGameEngineTest {
         assertTrue(result.playerById(target.id).eliminated)
         assertFalse(result.voteTie)
         assertNull(result.winner)
+    }
+
+    @Test
+    fun goddessDoubleActionOnAdvancedStateIsASafeNoOp() {
+        // Régression (double-clic rapide) : les transitions de la Déesse
+        // rejouées sur un état déjà avancé sont des no-ops idempotents.
+        val gameEngine = engine()
+        val voteState = reachVote(
+            gameEngine,
+            gameEngine.start(names.take(4), listOf(themes.first()), goddessCount = 1)
+        )
+        val handoffState = castCyclicVotes(gameEngine, voteState)
+        assertEquals(GamePhase.GODDESS_HANDOFF, handoffState.phase)
+
+        // goddessVerdictStarted rejoué sur l'état avancé (GODDESS_VERDICT).
+        val verdictState = gameEngine.goddessVerdictStarted(handoffState)
+        assertEquals(GamePhase.GODDESS_VERDICT, verdictState.phase)
+        assertSame(verdictState, gameEngine.goddessVerdictStarted(verdictState))
+
+        // goddessCondemn rejoué sur l'état avancé (ROUND_RESULT) : no-op.
+        val target = verdictState.tieCandidates.first { !it.isUndercover && !it.isWhite }
+        val result = gameEngine.goddessCondemn(verdictState, target.id)
+        assertEquals(GamePhase.ROUND_RESULT, result.phase)
+        assertSame(result, gameEngine.goddessCondemn(result, target.id))
     }
 
     @Test
@@ -1664,17 +1774,18 @@ class UndercoverGameEngineTest {
         }
         assertEquals(GamePhase.VENGEANCE, vengeanceState.phase)
 
-        // Ni elle-même (déjà éliminée), ni un joueur déjà éliminé, ni une
-        // action hors phase VENGEANCE.
+        // Ni elle-même (déjà éliminée), ni un joueur déjà éliminé : ces
+        // entrées invalides restent rejetées.
         assertThrows(IllegalArgumentException::class.java) {
             gameEngine.avengerVengeance(vengeanceState, avenger.id)
         }
         assertThrows(IllegalArgumentException::class.java) {
             gameEngine.avengerVengeance(vengeanceState, firstTarget.id)
         }
-        assertThrows(IllegalArgumentException::class.java) {
-            gameEngine.avengerVengeance(secondVote, firstTarget.id)
-        }
+        // Une action hors phase VENGEANCE (état déjà avancé, double action
+        // rapide) est en revanche un no-op idempotent : l'état est
+        // retourné inchangé, sans exception.
+        assertSame(secondVote, gameEngine.avengerVengeance(secondVote, firstTarget.id))
     }
 
     @Test

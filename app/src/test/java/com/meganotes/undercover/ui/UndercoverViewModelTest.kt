@@ -26,6 +26,17 @@ class UndercoverViewModelTest {
             savedStateHandle,
             UndercoverGameEngine(Random(42))
         )
+        installAutoAdvancingClock(viewModel)
+    }
+
+    /**
+     * Horloge factice auto-incrémentée (1 s par lecture) : les tests ne
+     * dépendent pas de l'horloge réelle et la fenêtre anti double action
+     * ne les freine jamais.
+     */
+    private fun installAutoAdvancingClock(vm: UndercoverViewModel) {
+        var fakeNow = 0L
+        vm.nowMs = { fakeNow += 1000L; fakeNow }
     }
 
     @Test
@@ -53,6 +64,86 @@ class UndercoverViewModelTest {
 
         assertSame(afterFirstAction, viewModel.gameState)
         assertNotEquals(firstPlayerId, afterFirstAction.activePlayerId)
+    }
+
+    @Test
+    fun rapidDoubleClueActionDoesNotSkipPlayer() {
+        // Régression (double-clic) : clueSubmitted peut réussir sans changer
+        // de phase (rotation CLUE -> CLUE). Rejouée immédiatement avec l'état
+        // avancé, elle est ignorée par la fenêtre anti double action ;
+        // passée la fenêtre, elle redevient acceptée.
+        viewModel.startGame()
+        val clueState = advanceToClue()
+        val firstPlayerId = clueState.activePlayerId
+
+        var now = 10_000L
+        viewModel.nowMs = { now }
+
+        viewModel.onClueSubmitted(clueState)
+        val afterFirst = viewModel.gameState!!
+        assertEquals(GamePhase.CLUE, afterFirst.phase)
+        assertNotEquals(firstPlayerId, afterFirst.activePlayerId)
+
+        // Second temps du double-clic, avec l'état avancé : ignoré, la
+        // rotation ne bouge pas.
+        now += 100L
+        viewModel.onClueSubmitted(afterFirst)
+        assertSame(afterFirst, viewModel.gameState)
+
+        // Passé la fenêtre, la soumission du joueur suivant est acceptée.
+        now += UndercoverViewModel.DOUBLE_ACTION_WINDOW_MS
+        viewModel.onClueSubmitted(afterFirst)
+        val afterSecond = viewModel.gameState!!
+        assertNotEquals(afterFirst.activePlayerId, afterSecond.activePlayerId)
+    }
+
+    @Test
+    fun doubleActionOnAdvancedStateIsIgnored() {
+        // Régression (double-clic rapide) : la seconde exécution arrive
+        // avec l'état déjà avancé comme état attendu. La garde d'identité
+        // la laisse passer (même référence courante) : la transition doit
+        // être un no-op idempotent, pas une IllegalArgumentException.
+        viewModel.startGame()
+        val initialState = viewModel.gameState!!
+
+        viewModel.onRevealWord(initialState)
+        val advancedState = viewModel.gameState!!
+        viewModel.onRevealWord(advancedState)
+
+        assertSame(advancedState, viewModel.gameState)
+        assertEquals(GamePhase.WORD_REVEAL, viewModel.gameState?.phase)
+    }
+
+    @Test
+    fun doubleActionOnAdvancedStateKeepsSavedStateInSync() {
+        // Même scénario en cours de partie : ni l'état courant ni la
+        // sauvegarde ne doivent avancer une seconde fois.
+        viewModel.startGame()
+        var state = advanceToClue()
+        while (state.phase != GamePhase.ROUND_RESULT) {
+            when (state.phase) {
+                GamePhase.CLUE -> viewModel.onClueSubmitted(state)
+                GamePhase.VOTE_HANDOFF -> viewModel.onVotingStarted(state)
+                GamePhase.VOTE -> {
+                    val active = state.activePlayers
+                    val voterIndex = active.indexOfFirst { it.id == state.activePlayerId }
+                    viewModel.onVote(state, active[(voterIndex + 1) % active.size].id)
+                }
+                else -> error("Phase inattendue : ${state.phase}")
+            }
+            state = viewModel.gameState!!
+        }
+
+        viewModel.onNextRound(state)
+        val advancedState = viewModel.gameState!!
+        viewModel.onNextRound(advancedState)
+
+        assertSame(advancedState, viewModel.gameState)
+        assertEquals(GamePhase.CLUE, advancedState.phase)
+        assertEquals(
+            advancedState,
+            savedStateHandle.get<GameState>(UndercoverViewModel.GAME_STATE_KEY)
+        )
     }
 
     @Test
@@ -983,6 +1074,10 @@ class UndercoverViewModelTest {
                 break
             }
         }
+        // Ce ViewModel est créé hors du setUp : on y installe aussi
+        // l'horloge factice pour rester neutre vis-à-vis de la fenêtre
+        // anti double action.
+        installAutoAdvancingClock(viewModel)
         val ghostPlayer = ghost ?: error("Aucune graine ne donne un Fantôme civil")
         val undercover = viewModel.gameState!!.players.single { it.isUndercover }
         var state = viewModel.gameState!!
