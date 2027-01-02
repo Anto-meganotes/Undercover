@@ -444,7 +444,7 @@ private fun RolesCard(
             RoleStepper(
                 emoji = "⚔️",
                 label = "Les Duelistes",
-                description = "Deux joueurs rivaux : à chaque vote où ils votent différemment, chacun gagne 1 point. À 3 points, celui qui a voté contre son rival élimine l’autre.",
+                description = "Deux joueurs rivaux : à chaque vote où ils votent différemment, chacun gagne 1 point. À 3 points, qui a désigné son rival l’élimine ; égalité parfaite, le duel continue.",
                 count = duelistsCount,
                 min = 0,
                 max = if (playerCount >= UndercoverGameEngine.MIN_PLAYERS_FOR_DUELISTS) 1 else 0,
@@ -736,7 +736,8 @@ private fun WordRevealScreen(
             Text(
                 text = "⚔️ Tu es l’un des Duelistes : ton adversaire est $duelOpponentName. " +
                     "À chaque tour de vote où vous votez pour des suspects différents, vous gagnez chacun 1 point. " +
-                    "À ${UndercoverGameEngine.DUEL_WINNING_SCORE} points, celui qui a voté contre son adversaire élimine l’autre ! " +
+                    "À ${UndercoverGameEngine.DUEL_WINNING_SCORE} points, si vous y arrivez ensemble, celui qui a désigné son adversaire comme suspect l’élimine ; " +
+                    "égalité parfaite (votes mutuels ou aucun des deux), le duel continue. " +
                     "Score : toi $duelScore – $duelOpponentScore $duelOpponentName.",
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.primary,
@@ -1215,8 +1216,9 @@ private fun GameOverScreen(
                 textAlign = TextAlign.Center
             )
         }
-        // Règle des Duelistes : le duel remporté reste révélé en fin de
-        // partie.
+        // Règle des Duelistes : le duel remporté est révélé en fin de
+        // partie si la partie s'est terminée sur le tour du duel
+        // (duelLoserId est réinitialisé à chaque nouvelle manche).
         state.duelLoserId?.let { loserId ->
             val loser = state.playerById(loserId)
             val winner = state.duelOpponentOf(loserId)

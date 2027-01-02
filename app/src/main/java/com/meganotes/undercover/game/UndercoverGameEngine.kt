@@ -457,10 +457,10 @@ class UndercoverGameEngine(
      * score gagnant ensemble : le cas « un seul atteint 3 points » ne se
      * produit que si les scores ont divergé. En cas d'égalité au score
      * gagnant, le duel est départagé par le vote du tour décisif : celui
-     * qui a voté POUR son adversaire remporte le duel (il a osé voter
-     * contre son rival au moment décisif) ; si les deux se sont votés
-     * mutuellement, ou si aucun ne l'a fait, personne n'est « premier » et
-     * le duel continue.
+     * qui a désigné son adversaire comme suspect remporte le duel (il a
+     * osé voter contre son rival au moment décisif) ; si les deux se sont
+     * désignés mutuellement, ou si aucun ne l'a fait, personne n'est
+     * « premier » et le duel continue.
      */
     private fun scoreDuel(state: GameState): Pair<Int?, GameState> {
         val duelists = state.players.filter { it.isDuelist && !it.eliminated }
