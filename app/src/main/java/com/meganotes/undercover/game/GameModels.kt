@@ -10,7 +10,7 @@ import java.io.Serializable
  * BadParcelableException sur Android) puis invalidés au lieu d'être lus
  * silencieusement.
  */
-internal const val STATE_SERIAL_VERSION: Long = 10L
+internal const val STATE_SERIAL_VERSION: Long = 11L
 
 data class WordPair(
     val civilian: String,
@@ -77,7 +77,18 @@ data class Player(
      * plus être désigné par les votes.
      */
     val isGhost: Boolean = false,
-    val eliminated: Boolean = false
+    val eliminated: Boolean = false,
+    /**
+     * Photo de profil du joueur, stockée sous forme d'URI (jamais de bitmap)
+     * dans le stockage privé de l'app : la chaîne est persistée telle quelle
+     * dans GameState (SavedStateHandle) et survit à la mort du processus.
+     * Renseignée lors de l'inscription individuelle (phase WORD_HANDOFF),
+     * null tant que le joueur n'a pas choisi de photo. L'URI pointe vers un
+     * fichier privé via le FileProvider de l'app (voir ProfilePhotoStore) ;
+     * l'avatar affiche une initiale générique quand elle est null ou
+     * illisible. Le moteur ne la lit jamais : elle est portée par l'UI.
+     */
+    val photoUri: String? = null
 ) : Serializable {
     companion object {
         private const val serialVersionUID: Long = STATE_SERIAL_VERSION

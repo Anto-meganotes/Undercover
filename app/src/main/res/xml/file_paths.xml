@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Uniquement le sous-dossier privé des photos de profil (filesDir/profile_photos) :
+     aucun autre fichier de l'app n'est exposé via le FileProvider. -->
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <files-path
+        name="profile_photos"
+        path="profile_photos/" />
+</paths>
