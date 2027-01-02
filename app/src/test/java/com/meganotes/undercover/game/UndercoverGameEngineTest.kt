@@ -1970,6 +1970,994 @@ class UndercoverGameEngineTest {
         assertNull(result.winner)
     }
 
+    @Test
+    fun startAssignsTwoDuelistsWhenEnabled() {
+        val state = engine().start(
+            names.take(6),
+            listOf(themes.first()),
+            duelistsCount = 1
+        )
+
+        assertEquals(2, state.players.count { it.isDuelist })
+        assertEquals(2, state.duelPoints.size)
+        // Chaque duelliste démarre avec 1 point et conserve son mot et son
+        // camp.
+        state.players.filter { it.isDuelist }.forEach { player ->
+            assertEquals(UndercoverGameEngine.DUEL_STARTING_POINTS, state.duelPoints[player.id])
+            val expectedWord = when {
+                player.isUndercover -> state.pair.undercover
+                player.isWhite -> UndercoverGameEngine.WHITE_WORD
+                else -> state.pair.civilian
+            }
+            assertEquals(expectedWord, player.word)
+        }
+    }
+
+    @Test
+    fun startWithoutDuelistsAssignsNone() {
+        val state = engine().start(names.take(6), listOf(themes.first()))
+
+        assertEquals(0, state.players.count { it.isDuelist })
+        assertTrue(state.duelPoints.isEmpty())
+    }
+
+    @Test
+    fun startRejectsInvalidDuelistsCount() {
+        val gameEngine = engine()
+
+        assertThrows(IllegalArgumentException::class.java) {
+            gameEngine.start(names.take(6), listOf(themes.first()), duelistsCount = -1)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            gameEngine.start(names.take(6), listOf(themes.first()), duelistsCount = 2)
+        }
+    }
+
+    @Test
+    fun startRejectsDuelistsBelowFivePlayers() {
+        val gameEngine = engine()
+
+        assertThrows(IllegalArgumentException::class.java) {
+            gameEngine.start(names.take(4), listOf(themes.first()), duelistsCount = 1)
+        }
+        // À 5 joueurs, le rôle est accepté.
+        val state = gameEngine.start(names.take(5), listOf(themes.first()), duelistsCount = 1)
+        assertEquals(2, state.players.count { it.isDuelist })
+    }
+
+    @Test
+    fun duelistsCanComeFromAnyTeam() {
+        // Sur plusieurs graines, le tirage doit parfois désigner un
+        // Undercover, parfois un Mister White, parfois un civil parmi les
+        // duellistes : le rôle ne dépend pas du camp.
+        var seenUndercoverDuelist = false
+        var seenWhiteDuelist = false
+        var seenCivilianDuelist = false
+        for (seed in 1..200) {
+            val state = UndercoverGameEngine(Random(seed)).start(
+                names.take(6),
+                listOf(themes.first()),
+                undercoverCount = 1,
+                whiteCount = 1,
+                duelistsCount = 1
+            )
+            state.players.filter { it.isDuelist }.forEach { duelist ->
+                if (duelist.isUndercover) seenUndercoverDuelist = true
+                if (duelist.isWhite) seenWhiteDuelist = true
+                if (!duelist.isUndercover && !duelist.isWhite) seenCivilianDuelist = true
+            }
+        }
+        assertTrue(seenUndercoverDuelist)
+        assertTrue(seenWhiteDuelist)
+        assertTrue(seenCivilianDuelist)
+    }
+
+    @Test
+    fun duelistsVotingDifferentlyEarnEachAPoint() {
+        // 6 joueurs, 1 Undercover, deux duellistes civils : au premier
+        // tour, ils votent pour des suspects différents et gagnent chacun
+        // 1 point, tandis que le vote élimine un civil sans rapport.
+        val (gameEngine, initial) = startWithDuelists { state ->
+            state.players.filter { it.isDuelist }.all { !it.isUndercover && !it.isWhite }
+        }
+        val duelists = initial.players.filter { it.isDuelist }
+        val first = duelists[0]
+        val second = duelists[1]
+        val voteState = reachVote(gameEngine, initial)
+        val target = voteState.players.first {
+            !it.isUndercover && !it.isWhite && !it.isDuelist
+        }
+
+        val result = castVotes(gameEngine, voteState) { currentState, voter ->
+            when (voter.id) {
+                first.id -> currentState.playerById(second.id)
+                second.id -> currentState.playerById(target.id)
+                target.id -> currentState.players.single { it.isUndercover }
+                else -> currentState.playerById(target.id)
+            }
+        }
+
+        assertEquals(GamePhase.ROUND_RESULT, result.phase)
+        assertEquals(target.id, result.eliminatedPlayerId)
+        assertEquals(2, result.duelPoints[first.id])
+        assertEquals(2, result.duelPoints[second.id])
+        assertNull(result.duelLoserId)
+    }
+
+    @Test
+    fun duelistsVotingSameSuspectEarnNoPoint() {
+        // Mêmes duellistes, mais cette fois ils votent pour la même cible
+        // que tout le monde : aucun point n est attribué.
+        val (gameEngine, initial) = startWithDuelists { state ->
+            state.players.filter { it.isDuelist }.all { !it.isUndercover && !it.isWhite }
+        }
+        val duelists = initial.players.filter { it.isDuelist }
+        val first = duelists[0]
+        val second = duelists[1]
+        val voteState = reachVote(gameEngine, initial)
+        val target = voteState.players.first {
+            !it.isUndercover && !it.isWhite && !it.isDuelist
+        }
+
+        val result = castVotes(gameEngine, voteState) { currentState, voter ->
+            if (voter.id == target.id) {
+                currentState.players.single { it.isUndercover }
+            } else {
+                currentState.playerById(target.id)
+            }
+        }
+
+        assertEquals(GamePhase.ROUND_RESULT, result.phase)
+        assertEquals(target.id, result.eliminatedPlayerId)
+        assertEquals(1, result.duelPoints[first.id])
+        assertEquals(1, result.duelPoints[second.id])
+        assertNull(result.duelLoserId)
+    }
+
+    @Test
+    fun duelWonAtWinningScoreEliminatesOpponentAndOverridesVote() {
+        // Tour 1 : votes différents, chacun passe à 2 points, un civil est
+        // éliminé par le vote. Tour 2 : les duellistes atteignent 3 points
+        // ensemble ; le départage désigne celui qui a voté contre son
+        // adversaire, qui l élimine — le vote normal est court-circuité.
+        val (gameEngine, initial) = startWithDuelists { state ->
+            state.players.filter { it.isDuelist }.all { !it.isUndercover && !it.isWhite }
+        }
+        val duelists = initial.players.filter { it.isDuelist }
+        val first = duelists[0]
+        val second = duelists[1]
+
+        val voteState1 = reachVote(gameEngine, initial)
+        val target = voteState1.players.first {
+            !it.isUndercover && !it.isWhite && !it.isDuelist
+        }
+        val round1 = castVotes(gameEngine, voteState1) { currentState, voter ->
+            when (voter.id) {
+                first.id -> currentState.playerById(second.id)
+                second.id -> currentState.playerById(target.id)
+                target.id -> currentState.players.single { it.isUndercover }
+                else -> currentState.playerById(target.id)
+            }
+        }
+        assertEquals(GamePhase.ROUND_RESULT, round1.phase)
+        assertEquals(2, round1.duelPoints[first.id])
+        assertEquals(2, round1.duelPoints[second.id])
+
+        // Tour 2 : first vote contre son adversaire, second vote pour
+        // l'Undercover, tous les autres votent pour first.
+        val voteState2 = reachVote(gameEngine, gameEngine.nextRound(round1))
+        val undercover = voteState2.players.single { it.isUndercover }
+        val result = castVotes(gameEngine, voteState2) { currentState, voter ->
+            when (voter.id) {
+                first.id -> currentState.playerById(second.id)
+                second.id -> currentState.playerById(undercover.id)
+                else -> currentState.playerById(first.id)
+            }
+        }
+
+        // first menait le vote normal (3 voix) : sans le duel, first aurait
+        // été éliminé. Le duel est prioritaire : second est éliminé.
+        assertEquals(GamePhase.ROUND_RESULT, result.phase)
+        assertEquals(second.id, result.eliminatedPlayerId)
+        assertEquals(second.id, result.duelLoserId)
+        assertTrue(result.playerById(second.id).eliminated)
+        assertFalse(result.playerById(first.id).eliminated)
+        assertEquals(3, result.duelPoints[first.id])
+        assertEquals(3, result.duelPoints[second.id])
+
+        // La manche suivante conserve les points du duel mais réinitialise
+        // sa révélation.
+        val nextRound = gameEngine.nextRound(result)
+        assertEquals(3, nextRound.duelPoints[first.id])
+        assertEquals(3, nextRound.duelPoints[second.id])
+        assertNull(nextRound.duelLoserId)
+        assertNull(nextRound.eliminatedPlayerId)
+    }
+
+    @Test
+    fun duelTieAtWinningScoreWithMutualVotesKeepsDuelGoing() {
+        // Mêmes deux tours, mais au tour décisif les duellistes se votent
+        // mutuellement : personne n est « premier », le duel continue et le
+        // vote se résout normalement.
+        val (gameEngine, initial) = startWithDuelists { state ->
+            state.players.filter { it.isDuelist }.all { !it.isUndercover && !it.isWhite }
+        }
+        val duelists = initial.players.filter { it.isDuelist }
+        val first = duelists[0]
+        val second = duelists[1]
+
+        val voteState1 = reachVote(gameEngine, initial)
+        val target = voteState1.players.first {
+            !it.isUndercover && !it.isWhite && !it.isDuelist
+        }
+        val round1 = castVotes(gameEngine, voteState1) { currentState, voter ->
+            when (voter.id) {
+                first.id -> currentState.playerById(second.id)
+                second.id -> currentState.playerById(target.id)
+                target.id -> currentState.players.single { it.isUndercover }
+                else -> currentState.playerById(target.id)
+            }
+        }
+        assertEquals(GamePhase.ROUND_RESULT, round1.phase)
+
+        // Tour 2 : les duellistes se votent mutuellement ; les autres
+        // désignent un civil hors duel.
+        val voteState2 = reachVote(gameEngine, gameEngine.nextRound(round1))
+        val undercover = voteState2.players.single { it.isUndercover }
+        val others = voteState2.activePlayers.filter { !it.isUndercover && !it.isDuelist }
+        val result = castVotes(gameEngine, voteState2) { currentState, voter ->
+            when (voter.id) {
+                first.id -> currentState.playerById(second.id)
+                second.id -> currentState.playerById(first.id)
+                undercover.id -> currentState.playerById(others[0].id)
+                others[0].id -> currentState.playerById(undercover.id)
+                else -> currentState.playerById(others[0].id)
+            }
+        }
+
+        // Égalité au score gagnant avec votes mutuels : pas d élimination
+        // par duel, le vote élimine others[0] et les deux duellistes
+        // restent en jeu avec leurs points.
+        assertEquals(GamePhase.ROUND_RESULT, result.phase)
+        assertEquals(others[0].id, result.eliminatedPlayerId)
+        assertNull(result.duelLoserId)
+        assertEquals(3, result.duelPoints[first.id])
+        assertEquals(3, result.duelPoints[second.id])
+        assertFalse(result.playerById(first.id).eliminated)
+        assertFalse(result.playerById(second.id).eliminated)
+    }
+
+    @Test
+    fun duelWonAloneAtWinningScoreEliminatesOpponent() {
+        // Scores divergents (injectés) : first à 2 points, second à 1. Des
+        // votes différents portent first à 3 seul : il élimine second sans
+        // départage.
+        val (gameEngine, initial) = startWithDuelists { state ->
+            state.players.filter { it.isDuelist }.all { !it.isUndercover && !it.isWhite }
+        }
+        val duelists = initial.players.filter { it.isDuelist }
+        val first = duelists[0]
+        val second = duelists[1]
+        val voteState = reachVote(gameEngine, initial)
+        val boosted = voteState.copy(
+            duelPoints = mapOf(first.id to 2, second.id to 1)
+        )
+        val undercover = boosted.players.single { it.isUndercover }
+
+        val result = castVotes(gameEngine, boosted) { currentState, voter ->
+            when (voter.id) {
+                first.id -> currentState.playerById(second.id)
+                second.id -> currentState.playerById(undercover.id)
+                else -> currentState.playerById(first.id)
+            }
+        }
+
+        assertEquals(GamePhase.ROUND_RESULT, result.phase)
+        assertEquals(3, result.duelPoints[first.id])
+        assertEquals(2, result.duelPoints[second.id])
+        assertEquals(second.id, result.eliminatedPlayerId)
+        assertEquals(second.id, result.duelLoserId)
+        assertTrue(result.playerById(second.id).eliminated)
+    }
+
+    @Test
+    fun duelStopsWhenADuelistIsEliminated() {
+        // Tour 1 : le vote élimine first (duelliste) ; les points du tour
+        // sont comptés avant l élimination. Tour 2 : second est le seul
+        // duelliste encore en jeu, plus aucun point n est attribué.
+        val (gameEngine, initial) = startWithDuelists { state ->
+            state.players.filter { it.isDuelist }.all { !it.isUndercover && !it.isWhite }
+        }
+        val duelists = initial.players.filter { it.isDuelist }
+        val first = duelists[0]
+        val second = duelists[1]
+        val voteState1 = reachVote(gameEngine, initial)
+        val undercover = voteState1.players.single { it.isUndercover }
+
+        val round1 = castVotes(gameEngine, voteState1) { currentState, voter ->
+            if (voter.id == first.id) {
+                currentState.playerById(undercover.id)
+            } else {
+                currentState.playerById(first.id)
+            }
+        }
+        assertEquals(GamePhase.ROUND_RESULT, round1.phase)
+        assertEquals(first.id, round1.eliminatedPlayerId)
+        assertEquals(2, round1.duelPoints[first.id])
+        assertEquals(2, round1.duelPoints[second.id])
+
+        val voteState2 = reachVote(gameEngine, gameEngine.nextRound(round1))
+        val target = voteState2.activePlayers.first { !it.isUndercover && !it.isDuelist }
+        val round2 = castVotes(gameEngine, voteState2) { currentState, voter ->
+            if (voter.id == target.id) {
+                currentState.playerById(undercover.id)
+            } else {
+                currentState.playerById(target.id)
+            }
+        }
+
+        assertEquals(target.id, round2.eliminatedPlayerId)
+        assertEquals(2, round2.duelPoints[first.id])
+        assertEquals(2, round2.duelPoints[second.id])
+        assertNull(round2.duelLoserId)
+    }
+
+    @Test
+    fun duelEliminationOfWhiteVictimTriggersFinalGuess() {
+        // La victime d'un duel conserve ses droits : si c est un Mister
+        // White, il bénéficie de sa dernière chance comme après un vote.
+        val (gameEngine, initial) = startWithDuelists(
+            undercoverCount = 1,
+            whiteCount = 1
+        ) { state ->
+            val duelists = state.players.filter { it.isDuelist }
+            duelists.any { it.isWhite } && duelists.any { !it.isUndercover && !it.isWhite }
+        }
+        val duelists = initial.players.filter { it.isDuelist }
+        val first = duelists.first { !it.isUndercover && !it.isWhite }
+        val second = duelists.first { it.isWhite }
+
+        // Tour 1 : votes différents (2-2), un civil hors duel est éliminé.
+        val voteState1 = reachVote(gameEngine, initial)
+        val target = voteState1.players.first {
+            !it.isUndercover && !it.isWhite && !it.isDuelist
+        }
+        val round1 = castVotes(gameEngine, voteState1) { currentState, voter ->
+            when (voter.id) {
+                first.id -> currentState.playerById(second.id)
+                second.id -> currentState.playerById(target.id)
+                target.id -> currentState.players.single { it.isUndercover }
+                else -> currentState.playerById(target.id)
+            }
+        }
+        assertEquals(GamePhase.ROUND_RESULT, round1.phase)
+        assertEquals(2, round1.duelPoints[first.id])
+        assertEquals(2, round1.duelPoints[second.id])
+
+        // Tour 2 : first vote contre son adversaire White et remporte le
+        // départage à 3-3 ; le White éliminé a sa dernière chance.
+        val voteState2 = reachVote(gameEngine, gameEngine.nextRound(round1))
+        val undercover = voteState2.players.single { it.isUndercover }
+        val result = castVotes(gameEngine, voteState2) { currentState, voter ->
+            when (voter.id) {
+                first.id -> currentState.playerById(second.id)
+                second.id -> currentState.playerById(undercover.id)
+                else -> currentState.playerById(first.id)
+            }
+        }
+
+        assertEquals(GamePhase.FINAL_HANDOFF, result.phase)
+        assertEquals(second.id, result.activePlayerId)
+        assertEquals(second.id, result.eliminatedPlayerId)
+        assertEquals(second.id, result.duelLoserId)
+        assertTrue(result.playerById(second.id).eliminated)
+    }
+
+    @Test
+    fun duelOpponentLookupKeepsLinkSecretForNonDuelists() {
+        val state = engine().start(
+            names.take(6),
+            listOf(themes.first()),
+            duelistsCount = 1
+        )
+        val duelists = state.players.filter { it.isDuelist }
+        val first = duelists[0]
+        val second = duelists[1]
+
+        assertEquals(second.id, state.duelOpponentOf(first.id)?.id)
+        assertEquals(first.id, state.duelOpponentOf(second.id)?.id)
+        // Le lien reste secret pour les autres joueurs.
+        state.players.filterNot { it.isDuelist }.forEach { player ->
+            assertNull(state.duelOpponentOf(player.id))
+        }
+    }
+
+    @Test
+    fun duelWonOnTiedVoteOverridesGoddess() {
+        // Tour 2 : le vote normal aboutit à une égalité que la Déesse
+        // devrait trancher, mais le duel est remporté : il est prioritaire
+        // et court-circuite à la fois le vote et le verdict de la Déesse.
+        val (gameEngine, initial) = startWithDuelists(goddessCount = 1) { state ->
+            state.players.filter { it.isDuelist }.all { !it.isUndercover && !it.isWhite }
+        }
+        val duelists = initial.players.filter { it.isDuelist }
+        val first = duelists[0]
+        val second = duelists[1]
+
+        // Tour 1 : votes différents (2-2), un civil hors duel est éliminé.
+        val voteState1 = reachVote(gameEngine, initial)
+        val target = voteState1.players.first {
+            !it.isUndercover && !it.isWhite && !it.isDuelist
+        }
+        val round1 = castVotes(gameEngine, voteState1) { currentState, voter ->
+            when (voter.id) {
+                first.id -> currentState.playerById(second.id)
+                second.id -> currentState.playerById(target.id)
+                target.id -> currentState.players.single { it.isUndercover }
+                else -> currentState.playerById(target.id)
+            }
+        }
+        assertEquals(GamePhase.ROUND_RESULT, round1.phase)
+        assertEquals(2, round1.duelPoints[first.id])
+        assertEquals(2, round1.duelPoints[second.id])
+
+        // Tour 2 : first et second finissent à égalité en tête des votes
+        // (2 voix chacun), que la Déesse devrait trancher ; mais first vote
+        // contre son adversaire et remporte le départage à 3-3.
+        val voteState2 = reachVote(gameEngine, gameEngine.nextRound(round1))
+        val undercover = voteState2.players.single { it.isUndercover }
+        val others = voteState2.activePlayers.filter {
+            it.id != undercover.id && it.id != first.id && it.id != second.id
+        }
+        val result = castVotes(gameEngine, voteState2) { currentState, voter ->
+            when (voter.id) {
+                first.id -> currentState.playerById(second.id)
+                second.id -> currentState.playerById(undercover.id)
+                undercover.id -> currentState.playerById(first.id)
+                others[0].id -> currentState.playerById(first.id)
+                else -> currentState.playerById(second.id)
+            }
+        }
+
+        assertEquals(GamePhase.ROUND_RESULT, result.phase)
+        assertFalse(result.voteTie)
+        assertEquals(second.id, result.eliminatedPlayerId)
+        assertEquals(second.id, result.duelLoserId)
+        assertTrue(result.playerById(second.id).eliminated)
+    }
+
+    @Test
+    fun duelPointsScoredOnTiedVoteRound() {
+        // Tour à égalité sans Déesse : personne n est éliminé, mais les
+        // duellistes qui ont voté différemment marquent quand même leurs
+        // points.
+        val (gameEngine, initial) = startWithDuelists { state ->
+            state.players.filter { it.isDuelist }.all { !it.isUndercover && !it.isWhite }
+        }
+        val duelists = initial.players.filter { it.isDuelist }
+        val first = duelists[0]
+        val second = duelists[1]
+        val voteState = reachVote(gameEngine, initial)
+        val undercover = voteState.players.single { it.isUndercover }
+        val target = voteState.players.first {
+            !it.isUndercover && !it.isWhite && !it.isDuelist
+        }
+
+        // first, second et target finissent à 2 voix chacun : égalité.
+        // Les comptes ne dépendent pas de l'ordre de rotation, le plan de
+        // votes est donc fixe.
+        val others = voteState.activePlayers.filter {
+            it.id != undercover.id && it.id != first.id && it.id != second.id && it.id != target.id
+        }
+        val result = castVotes(gameEngine, voteState) { currentState, voter ->
+            when (voter.id) {
+                first.id -> currentState.playerById(second.id)
+                second.id -> currentState.playerById(target.id)
+                undercover.id -> currentState.playerById(first.id)
+                target.id -> currentState.playerById(second.id)
+                others[0].id -> currentState.playerById(target.id)
+                else -> currentState.playerById(first.id)
+            }
+        }
+
+        assertEquals(GamePhase.ROUND_RESULT, result.phase)
+        assertTrue(result.voteTie)
+        assertNull(result.eliminatedPlayerId)
+        assertTrue(result.players.none { it.eliminated })
+        // Votes différents entre les duellistes : points comptés malgré le
+        // tour nul.
+        assertEquals(2, result.duelPoints[first.id])
+        assertEquals(2, result.duelPoints[second.id])
+        assertNull(result.duelLoserId)
+
+        // La manche suivante conserve les points et réinitialise le tour.
+        val nextRound = gameEngine.nextRound(result)
+        assertEquals(2, nextRound.duelPoints[first.id])
+        assertEquals(2, nextRound.duelPoints[second.id])
+        assertFalse(nextRound.voteTie)
+    }
+
+    @Test
+    fun duelLoserAvengerTriggersVengeance() {
+        // Le perdant du duel est la Vengeuse : son élimination déclenche sa
+        // vengeance comme après un vote, et le duel remporté reste mémorisé.
+        val (gameEngine, initial) = startWithDuelists(vengeanceCount = 1) { state ->
+            val duelists = state.players.filter { it.isDuelist }
+            duelists.any { it.isAvenger && !it.isUndercover && !it.isWhite } &&
+                duelists.any { !it.isAvenger && !it.isUndercover && !it.isWhite }
+        }
+        val duelists = initial.players.filter { it.isDuelist }
+        val first = duelists.first { !it.isAvenger && !it.isUndercover && !it.isWhite }
+        val second = duelists.first { it.isAvenger }
+
+        // Tour 1 : votes différents (2-2), un civil hors duel est éliminé.
+        val voteState1 = reachVote(gameEngine, initial)
+        val target = voteState1.players.first {
+            !it.isUndercover && !it.isWhite && !it.isDuelist
+        }
+        val round1 = castVotes(gameEngine, voteState1) { currentState, voter ->
+            when (voter.id) {
+                first.id -> currentState.playerById(second.id)
+                second.id -> currentState.playerById(target.id)
+                target.id -> currentState.players.single { it.isUndercover }
+                else -> currentState.playerById(target.id)
+            }
+        }
+        assertEquals(GamePhase.ROUND_RESULT, round1.phase)
+
+        // Tour 2 : first remporte le départage à 3-3 et élimine second,
+        // la Vengeuse, dont la vengeance se déclenche immédiatement.
+        val voteState2 = reachVote(gameEngine, gameEngine.nextRound(round1))
+        val undercover = voteState2.players.single { it.isUndercover }
+        val vengeanceState = castVotes(gameEngine, voteState2) { currentState, voter ->
+            when (voter.id) {
+                first.id -> currentState.playerById(second.id)
+                second.id -> currentState.playerById(undercover.id)
+                else -> currentState.playerById(first.id)
+            }
+        }
+
+        assertEquals(GamePhase.VENGEANCE, vengeanceState.phase)
+        assertEquals(second.id, vengeanceState.activePlayerId)
+        assertEquals(second.id, vengeanceState.eliminatedPlayerId)
+        assertEquals(second.id, vengeanceState.duelLoserId)
+        assertTrue(vengeanceState.playerById(second.id).eliminated)
+
+        // La vengeance s'applique ensuite normalement, sans perdre la
+        // mémoire du duel remporté.
+        val victim = vengeanceState.activePlayers.first { !it.isUndercover }
+        val result = gameEngine.avengerVengeance(vengeanceState, victim.id)
+        assertEquals(victim.id, result.vengeanceVictimId)
+        assertEquals(second.id, result.duelLoserId)
+        assertTrue(result.playerById(victim.id).eliminated)
+    }
+
+    @Test
+    fun duelLoserLoverChainsPartner() {
+        // Le perdant du duel est amoureux : son partenaire est éliminé en
+        // chaîne comme après un vote, et le duel remporté est révélé.
+        val (gameEngine, initial) = startWithDuelists(loversCount = 1) { state ->
+            val duelists = state.players.filter { it.isDuelist }
+            val loverDuelist = duelists.firstOrNull { it.isLover }
+            loverDuelist != null &&
+                !loverDuelist.isUndercover &&
+                duelists.any { !it.isLover && !it.isUndercover && !it.isWhite } &&
+                state.loverPartnerOf(loverDuelist.id)
+                    ?.let { !it.isUndercover && !it.isWhite && !it.isDuelist } == true
+        }
+        val duelists = initial.players.filter { it.isDuelist }
+        val first = duelists.first { it.isLover }
+        val second = duelists.first { !it.isLover }
+        val partner = initial.loverPartnerOf(first.id)!!
+
+        // Tour 1 : votes différents (2-2), un civil hors duel et hors lien
+        // amoureux est éliminé.
+        val voteState1 = reachVote(gameEngine, initial)
+        val target = voteState1.players.first {
+            !it.isUndercover && !it.isWhite && !it.isDuelist && !it.isLover
+        }
+        val round1 = castVotes(gameEngine, voteState1) { currentState, voter ->
+            when (voter.id) {
+                first.id -> currentState.playerById(second.id)
+                second.id -> currentState.playerById(target.id)
+                target.id -> currentState.players.single { it.isUndercover }
+                else -> currentState.playerById(target.id)
+            }
+        }
+        assertEquals(GamePhase.ROUND_RESULT, round1.phase)
+        assertEquals(2, round1.duelPoints[first.id])
+        assertEquals(2, round1.duelPoints[second.id])
+
+        // Tour 2 : second vote contre son adversaire et remporte le
+        // départage à 3-3 ; first, amoureux, est éliminé et entraîne son
+        // partenaire dans sa chute.
+        val voteState2 = reachVote(gameEngine, gameEngine.nextRound(round1))
+        val undercover = voteState2.players.single { it.isUndercover }
+        val result = castVotes(gameEngine, voteState2) { currentState, voter ->
+            when (voter.id) {
+                first.id -> currentState.playerById(undercover.id)
+                second.id -> currentState.playerById(first.id)
+                else -> currentState.playerById(second.id)
+            }
+        }
+
+        assertEquals(GamePhase.ROUND_RESULT, result.phase)
+        assertEquals(first.id, result.eliminatedPlayerId)
+        assertEquals(first.id, result.duelLoserId)
+        assertEquals(partner.id, result.eliminatedLoverId)
+        assertTrue(result.playerById(first.id).eliminated)
+        assertTrue(result.playerById(partner.id).eliminated)
+        assertFalse(result.playerById(second.id).eliminated)
+    }
+
+    /**
+     * Cherche une graine dont le tirage des Duelistes satisfait le
+     * prédicat, pour tester des configurations de camps précis sans les
+     * figer.
+     */
+    private fun startWithDuelists(
+        playerCount: Int = 6,
+        undercoverCount: Int = 1,
+        whiteCount: Int = 0,
+        goddessCount: Int = 0,
+        loversCount: Int = 0,
+        vengeanceCount: Int = 0,
+        predicate: (GameState) -> Boolean
+    ): Pair<UndercoverGameEngine, GameState> {
+        for (seed in 1..5000) {
+            val gameEngine = UndercoverGameEngine(Random(seed))
+            val state = gameEngine.start(
+                names.take(playerCount),
+                listOf(themes.first()),
+                undercoverCount = undercoverCount,
+                whiteCount = whiteCount,
+                goddessCount = goddessCount,
+                loversCount = loversCount,
+                vengeanceCount = vengeanceCount,
+                duelistsCount = 1
+            )
+            if (predicate(state)) return gameEngine to state
+        }
+        error("Aucune graine ne satisfait le prédicat")
+    }
+
+    @Test
+    fun startAssignsGhostWhenEnabled() {
+        val state = engine().start(
+            names.take(6),
+            listOf(themes.first()),
+            ghostCount = 1
+        )
+
+        assertEquals(1, state.players.count { it.isGhost })
+        // Le Fantôme conserve le mot et le camp de son rôle.
+        val ghost = state.players.single { it.isGhost }
+        val expectedWord = when {
+            ghost.isUndercover -> state.pair.undercover
+            ghost.isWhite -> UndercoverGameEngine.WHITE_WORD
+            else -> state.pair.civilian
+        }
+        assertEquals(expectedWord, ghost.word)
+    }
+
+    @Test
+    fun startWithoutGhostAssignsNone() {
+        val state = engine().start(names.take(6), listOf(themes.first()))
+
+        assertEquals(0, state.players.count { it.isGhost })
+    }
+
+    @Test
+    fun startRejectsInvalidGhostCount() {
+        val gameEngine = engine()
+
+        assertThrows(IllegalArgumentException::class.java) {
+            gameEngine.start(names.take(6), listOf(themes.first()), ghostCount = -1)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            gameEngine.start(names.take(6), listOf(themes.first()), ghostCount = 2)
+        }
+    }
+
+    @Test
+    fun ghostCanComeFromAnyTeam() {
+        // Sur plusieurs graines, le tirage doit parfois désigner un
+        // Undercover, parfois un Mister White, parfois un civil : le rôle
+        // ne dépend pas du camp.
+        var seenUndercoverGhost = false
+        var seenWhiteGhost = false
+        var seenCivilianGhost = false
+        for (seed in 1..200) {
+            val state = UndercoverGameEngine(Random(seed)).start(
+                names.take(6),
+                listOf(themes.first()),
+                undercoverCount = 1,
+                whiteCount = 1,
+                ghostCount = 1
+            )
+            val ghost = state.players.single { it.isGhost }
+            if (ghost.isUndercover) seenUndercoverGhost = true
+            if (ghost.isWhite) seenWhiteGhost = true
+            if (!ghost.isUndercover && !ghost.isWhite) seenCivilianGhost = true
+        }
+        assertTrue(seenUndercoverGhost)
+        assertTrue(seenWhiteGhost)
+        assertTrue(seenCivilianGhost)
+    }
+
+    @Test
+    fun eliminatedGhostKeepsVotingRight() {
+        // 5 joueurs, 1 Undercover, un Fantôme civil. Tour 1 : le vote
+        // élimine le Fantôme. Tour 2 : il ne donne pas d'indice mais vote
+        // quand même, et son vote fantôme est compté dans les résultats :
+        // il crée une égalité qui n'existerait pas sans lui.
+        val (gameEngine, initial) = startWithGhost(playerCount = 5) { state ->
+            val ghost = state.players.single { it.isGhost }
+            !ghost.isUndercover && !ghost.isWhite
+        }
+        val ghost = initial.players.single { it.isGhost }
+        val undercover = initial.players.single { it.isUndercover }
+
+        // Tour 1 : tout le monde vote contre le Fantôme, qui vote pour
+        // l'Undercover.
+        val voteState1 = reachVote(gameEngine, initial)
+        val round1 = castVotes(gameEngine, voteState1) { currentState, voter ->
+            if (voter.id == ghost.id) {
+                currentState.playerById(undercover.id)
+            } else {
+                currentState.playerById(ghost.id)
+            }
+        }
+        assertEquals(GamePhase.ROUND_RESULT, round1.phase)
+        assertEquals(ghost.id, round1.eliminatedPlayerId)
+        assertTrue(round1.playerById(ghost.id).eliminated)
+
+        // Tour 2 : la rotation des indices ignore le Fantôme éliminé...
+        var state = gameEngine.nextRound(round1)
+        val cluePlayerIds = mutableListOf<Int>()
+        while (state.phase != GamePhase.VOTE) {
+            when (state.phase) {
+                GamePhase.CLUE -> {
+                    cluePlayerIds += state.activePlayerId
+                    state = gameEngine.clueSubmitted(state)
+                }
+                GamePhase.VOTE_HANDOFF -> state = gameEngine.votingStarted(state)
+                else -> error("Phase inattendue : ${state.phase}")
+            }
+        }
+        assertEquals(4, cluePlayerIds.size)
+        assertFalse(ghost.id in cluePlayerIds)
+
+        // ... mais pas celle des votes. Le Fantôme éliminé ne peut pas
+        // être désigné comme suspect.
+        assertThrows(IllegalArgumentException::class.java) {
+            gameEngine.vote(state, ghost.id)
+        }
+
+        // Les 4 actifs et le Fantôme votent. Sans le vote fantôme,
+        // civilians[0] serait éliminé (2 voix contre 1) ; avec lui,
+        // civilians[0] et civilians[1] finissent à égalité.
+        val civilians = state.activePlayers.filter { !it.isUndercover }
+        val result = castVotes(gameEngine, state) { currentState, voter ->
+            when (voter.id) {
+                undercover.id -> currentState.playerById(civilians[0].id)
+                civilians[0].id -> currentState.playerById(undercover.id)
+                civilians[1].id -> currentState.playerById(civilians[0].id)
+                civilians[2].id -> currentState.playerById(civilians[1].id)
+                ghost.id -> currentState.playerById(civilians[1].id)
+                else -> error("Votant inattendu : ${voter.id}")
+            }
+        }
+
+        assertEquals(GamePhase.ROUND_RESULT, result.phase)
+        assertTrue(result.voteTie)
+        assertNull(result.eliminatedPlayerId)
+        // 5 votants : les 4 actifs plus le Fantôme éliminé.
+        assertEquals(5, result.votes.size)
+        assertEquals(civilians[1].id, result.votes[ghost.id])
+        assertEquals(
+            setOf(civilians[0].id, civilians[1].id),
+            result.tieCandidates.map { it.id }.toSet()
+        )
+        assertTrue(result.playerById(ghost.id).eliminated)
+    }
+
+    @Test
+    fun eliminatedNonGhostDoesNotVoteButGhostStillVotes() {
+        // 6 joueurs, 1 Undercover, un Fantôme civil. Tour 1 : un civil
+        // normal est éliminé. Tour 2 : le Fantôme est éliminé. Tour 3 : le
+        // Fantôme vote encore, pas le civil éliminé — et son vote fantôme
+        // est décisif : sans lui, égalité ; avec lui, civilians[0] est
+        // éliminé.
+        val (gameEngine, initial) = startWithGhost(playerCount = 6) { state ->
+            val ghost = state.players.single { it.isGhost }
+            !ghost.isUndercover && !ghost.isWhite
+        }
+        val ghost = initial.players.single { it.isGhost }
+        val undercover = initial.players.single { it.isUndercover }
+
+        // Tour 1 : tout le monde vote contre un civil normal (pas le
+        // Fantôme), qui vote pour l'Undercover.
+        val voteState1 = reachVote(gameEngine, initial)
+        val firstTarget = voteState1.players.first {
+            !it.isUndercover && !it.isWhite && it.id != ghost.id
+        }
+        val round1 = castVotes(gameEngine, voteState1) { currentState, voter ->
+            if (voter.id == firstTarget.id) {
+                currentState.playerById(undercover.id)
+            } else {
+                currentState.playerById(firstTarget.id)
+            }
+        }
+        assertEquals(GamePhase.ROUND_RESULT, round1.phase)
+        assertEquals(firstTarget.id, round1.eliminatedPlayerId)
+
+        // Tour 2 : tout le monde vote contre le Fantôme, qui vote pour
+        // l'Undercover.
+        val voteState2 = reachVote(gameEngine, gameEngine.nextRound(round1))
+        val round2 = castVotes(gameEngine, voteState2) { currentState, voter ->
+            if (voter.id == ghost.id) {
+                currentState.playerById(undercover.id)
+            } else {
+                currentState.playerById(ghost.id)
+            }
+        }
+        assertEquals(GamePhase.ROUND_RESULT, round2.phase)
+        assertEquals(ghost.id, round2.eliminatedPlayerId)
+        assertTrue(round2.playerById(ghost.id).eliminated)
+
+        // Tour 3 : les 4 actifs et le Fantôme votent ; le civil éliminé au
+        // tour 1 ne vote pas.
+        val voteState3 = reachVote(gameEngine, gameEngine.nextRound(round2))
+        val civilians = voteState3.activePlayers.filter { !it.isUndercover }
+        val result = castVotes(gameEngine, voteState3) { currentState, voter ->
+            when (voter.id) {
+                undercover.id -> currentState.playerById(civilians[0].id)
+                civilians[0].id -> currentState.playerById(civilians[1].id)
+                civilians[1].id -> currentState.playerById(civilians[0].id)
+                civilians[2].id -> currentState.playerById(civilians[1].id)
+                ghost.id -> currentState.playerById(civilians[0].id)
+                else -> error("Votant inattendu : ${voter.id}")
+            }
+        }
+
+        assertEquals(GamePhase.ROUND_RESULT, result.phase)
+        assertFalse(result.voteTie)
+        assertEquals(civilians[0].id, result.eliminatedPlayerId)
+        assertEquals(5, result.votes.size)
+        assertEquals(civilians[0].id, result.votes[ghost.id])
+        assertFalse(result.votes.containsKey(firstTarget.id))
+    }
+
+    @Test
+    fun eliminatedGhostFirstInVotingRotationVotesFirst() {
+        // Le Fantôme éliminé porte l'identifiant le plus faible : il ouvre
+        // la rotation des votes du tour suivant, avant les joueurs actifs.
+        val (gameEngine, initial) = startWithGhost(playerCount = 5) { state ->
+            val ghost = state.players.single { it.isGhost }
+            ghost.id == 0 && !ghost.isUndercover && !ghost.isWhite
+        }
+        val ghost = initial.players.single { it.isGhost }
+        val undercover = initial.players.single { it.isUndercover }
+
+        // Tour 1 : le Fantôme est éliminé.
+        val voteState1 = reachVote(gameEngine, initial)
+        val round1 = castVotes(gameEngine, voteState1) { currentState, voter ->
+            if (voter.id == ghost.id) {
+                currentState.playerById(undercover.id)
+            } else {
+                currentState.playerById(ghost.id)
+            }
+        }
+        assertEquals(GamePhase.ROUND_RESULT, round1.phase)
+        assertTrue(round1.playerById(ghost.id).eliminated)
+
+        // Tour 2 : après les indices des 4 actifs, le Fantôme éliminé
+        // ouvre le vote.
+        var state = gameEngine.nextRound(round1)
+        repeat(4) {
+            assertEquals(GamePhase.CLUE, state.phase)
+            state = gameEngine.clueSubmitted(state)
+        }
+        assertEquals(GamePhase.VOTE_HANDOFF, state.phase)
+        assertEquals(ghost.id, state.activePlayerId)
+        state = gameEngine.votingStarted(state)
+        assertEquals(GamePhase.VOTE, state.phase)
+        assertEquals(ghost.id, state.activePlayerId)
+
+        // Le Fantôme vote en premier, puis la rotation passe aux actifs.
+        val firstSuspect = state.activePlayers.first()
+        state = gameEngine.vote(state, firstSuspect.id)
+        assertEquals(firstSuspect.id, state.votes[ghost.id])
+        assertEquals(GamePhase.VOTE_HANDOFF, state.phase)
+        assertFalse(state.activePlayerId == ghost.id)
+    }
+
+    @Test
+    fun eliminatedGhostGoddessKeepsBothPowers() {
+        // Le Fantôme est aussi la Déesse de la Justice. Éliminé au tour 1,
+        // il vote encore au tour 2 (son vote fantôme crée l'égalité) et
+        // tranche cette égalité, son pouvoir de Déesse lui survivant.
+        val (gameEngine, initial) = startWithGhost(playerCount = 5, goddessCount = 1) { state ->
+            val ghost = state.players.single { it.isGhost }
+            ghost.isGoddess && !ghost.isUndercover && !ghost.isWhite
+        }
+        val ghost = initial.players.single { it.isGhost }
+        val undercover = initial.players.single { it.isUndercover }
+
+        // Tour 1 : tout le monde vote contre le Fantôme-Déesse, qui vote
+        // pour l'Undercover.
+        val voteState1 = reachVote(gameEngine, initial)
+        val round1 = castVotes(gameEngine, voteState1) { currentState, voter ->
+            if (voter.id == ghost.id) {
+                currentState.playerById(undercover.id)
+            } else {
+                currentState.playerById(ghost.id)
+            }
+        }
+        assertEquals(GamePhase.ROUND_RESULT, round1.phase)
+        assertTrue(round1.playerById(ghost.id).eliminated)
+
+        // Tour 2 : le vote fantôme de ghost crée une égalité entre
+        // civilians[0] et civilians[1] ; la Déesse éliminée la tranche.
+        val voteState2 = reachVote(gameEngine, gameEngine.nextRound(round1))
+        val civilians = voteState2.activePlayers.filter { !it.isUndercover }
+        val result = castVotes(gameEngine, voteState2) { currentState, voter ->
+            when (voter.id) {
+                undercover.id -> currentState.playerById(civilians[0].id)
+                civilians[0].id -> currentState.playerById(undercover.id)
+                civilians[1].id -> currentState.playerById(civilians[0].id)
+                civilians[2].id -> currentState.playerById(civilians[1].id)
+                ghost.id -> currentState.playerById(civilians[1].id)
+                else -> error("Votant inattendu : ${voter.id}")
+            }
+        }
+
+        assertEquals(GamePhase.GODDESS_HANDOFF, result.phase)
+        assertEquals(ghost.id, result.activePlayerId)
+        assertTrue(result.playerById(ghost.id).eliminated)
+        assertTrue(result.voteTie)
+        assertEquals(civilians[1].id, result.votes[ghost.id])
+        assertEquals(
+            setOf(civilians[0].id, civilians[1].id),
+            result.tieCandidates.map { it.id }.toSet()
+        )
+
+        // La Déesse éliminée désigne le condamné parmi les joueurs à
+        // égalité, comme si elle était encore en jeu.
+        val verdict = gameEngine.goddessVerdictStarted(result)
+        assertEquals(GamePhase.GODDESS_VERDICT, verdict.phase)
+        val condemned = gameEngine.goddessCondemn(verdict, civilians[0].id)
+        assertEquals(civilians[0].id, condemned.eliminatedPlayerId)
+        assertTrue(condemned.playerById(civilians[0].id).eliminated)
+    }
+
+    /**
+     * Cherche une graine dont le tirage du Fantôme satisfait le prédicat,
+     * pour tester des configurations de camps précis sans les figer.
+     */
+    private fun startWithGhost(
+        playerCount: Int = 6,
+        undercoverCount: Int = 1,
+        whiteCount: Int = 0,
+        goddessCount: Int = 0,
+        predicate: (GameState) -> Boolean
+    ): Pair<UndercoverGameEngine, GameState> {
+        for (seed in 1..5000) {
+            val gameEngine = UndercoverGameEngine(Random(seed))
+            val state = gameEngine.start(
+                names.take(playerCount),
+                listOf(themes.first()),
+                undercoverCount = undercoverCount,
+                whiteCount = whiteCount,
+                goddessCount = goddessCount,
+                ghostCount = 1
+            )
+            if (predicate(state)) return gameEngine to state
+        }
+        error("Aucune graine ne satisfait le prédicat")
+    }
+
     /**
      * Cherche une graine dont le tirage de la Vengeuse satisfait le
      * prédicat, pour tester des configurations de camps précis sans les

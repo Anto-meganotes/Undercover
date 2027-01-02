@@ -14,7 +14,9 @@ class UndercoverGameEngine(
         goddessCount: Int = DEFAULT_GODDESS_COUNT,
         loversCount: Int = DEFAULT_LOVERS_COUNT,
         memeCount: Int = DEFAULT_MEME_COUNT,
-        vengeanceCount: Int = DEFAULT_VENGEANCE_COUNT
+        vengeanceCount: Int = DEFAULT_VENGEANCE_COUNT,
+        duelistsCount: Int = DEFAULT_DUELISTS_COUNT,
+        ghostCount: Int = DEFAULT_GHOST_COUNT
     ): GameState {
         val names = playerNames.map { it.trim() }
         require(names.size in MIN_PLAYERS..MAX_PLAYERS) {
@@ -55,6 +57,15 @@ class UndercoverGameEngine(
         }
         require(vengeanceCount == 0 || names.size >= MIN_PLAYERS_FOR_VENGEANCE) {
             "La Vengeuse nécessite au moins $MIN_PLAYERS_FOR_VENGEANCE joueurs."
+        }
+        require(duelistsCount in 0..1) {
+            "Les Duelistes sont un rôle unique (0 ou 1) : il désigne toujours deux joueurs."
+        }
+        require(duelistsCount == 0 || names.size >= MIN_PLAYERS_FOR_DUELISTS) {
+            "Les Duelistes nécessitent au moins $MIN_PLAYERS_FOR_DUELISTS joueurs."
+        }
+        require(ghostCount in 0..1) {
+            "Le Fantôme est un rôle unique (0 ou 1)."
         }
         require(undercoverCount + whiteCount < names.size) {
             "Il doit rester au moins un civil (${names.size} joueurs, ${undercoverCount + whiteCount} rôles spéciaux)."
@@ -133,6 +144,23 @@ class UndercoverGameEngine(
         // désigne immédiatement un autre joueur, éliminé avec elle (voir
         // applyElimination et avengerVengeance).
         val avengerId = if (vengeanceCount == 1) names.indices.random(random) else null
+        // Les Duelistes : exactement deux joueurs tirés au sort, quel que
+        // soit leur camp (civil, Undercover ou Mister White). Chacun
+        // conserve son mot et son rôle ; seul le duel les oppose. Le tirage
+        // utilise une permutation dédiée, comme pour les Amoureux. Chaque
+        // duelliste démarre avec 1 point (duelPoints) ; le premier à 3
+        // points élimine l'autre (voir scoreDuel et resolveVotes).
+        val duelistIds = if (duelistsCount == 1) {
+            names.indices.shuffled(random).take(2).toSet()
+        } else {
+            emptySet()
+        }
+        // Le Fantôme : un pouvoir confié à l'un des joueurs, quel que soit
+        // son rôle (civil, Undercover ou Mister White) — il conserve son
+        // mot et son camp. Éliminé, il conserve son droit de vote : son
+        // vote fantôme est compté dans les résultats (voir
+        // votingPlayerIds, utilisé par la rotation des votes).
+        val ghostId = if (ghostCount == 1) names.indices.random(random) else null
         val players = names.mapIndexed { index, name ->
             val isUndercover = index in undercoverIds
             val isWhite = index in whiteIds
@@ -149,7 +177,9 @@ class UndercoverGameEngine(
                 isGoddess = index == goddessId,
                 isLover = index in loverIds,
                 isMeme = index == memeId,
-                isAvenger = index == avengerId
+                isAvenger = index == avengerId,
+                isDuelist = index in duelistIds,
+                isGhost = index == ghostId
             )
         }
 
@@ -159,7 +189,8 @@ class UndercoverGameEngine(
             pair = pair,
             activePlayerId = players.first().id,
             finalOptions = finalOptions,
-            themeName = selectedPair.first
+            themeName = selectedPair.first,
+            duelPoints = duelistIds.associateWith { DUEL_STARTING_POINTS }
         )
     }
 
@@ -205,7 +236,9 @@ class UndercoverGameEngine(
         return if (nextPlayerId == null) {
             state.copy(
                 phase = GamePhase.VOTE_HANDOFF,
-                activePlayerId = firstActivePlayerId(state.players)
+                // La rotation des votes inclut le Fantôme même éliminé
+                // (règle du Fantôme), contrairement à celle des indices.
+                activePlayerId = firstVotingPlayerId(state.players)
             )
         } else {
             state.copy(activePlayerId = nextPlayerId)
@@ -227,7 +260,9 @@ class UndercoverGameEngine(
         }
 
         val votes = state.votes + (state.activePlayerId to suspectId)
-        val nextPlayerId = nextActivePlayerId(state.players, state.activePlayerId)
+        // Règle du Fantôme : la rotation des votes passe par tous les
+        // votants, y compris le Fantôme éliminé (votingPlayerIds).
+        val nextPlayerId = nextVotingPlayerId(state.players, state.activePlayerId)
         return if (nextPlayerId == null) {
             resolveVotes(state.copy(votes = votes))
         } else {
@@ -298,6 +333,7 @@ class UndercoverGameEngine(
             eliminatedPlayerId = null,
             eliminatedLoverId = null,
             vengeanceVictimId = null,
+            duelLoserId = null,
             voteTie = false
         )
     }
@@ -381,33 +417,100 @@ class UndercoverGameEngine(
     }
 
     private fun resolveVotes(state: GameState): GameState {
-        val counts = state.votes.values.groupingBy { it }.eachCount()
+        // Règle des Duelistes : les points sont comptés avant la résolution
+        // du vote. Si un duelliste remporte le duel (score gagnant atteint,
+        // départagé le cas échéant par le vote du tour décisif — voir
+        // scoreDuel), il élimine son adversaire : cette élimination
+        // remplace la résolution habituelle du vote, personne d'autre
+        // n'étant éliminé par les votes ce tour-là. Sinon, le vote se
+        // résout normalement et les points sont conservés.
+        val (duelWinnerId, scoredState) = scoreDuel(state)
+        if (duelWinnerId != null) {
+            val loserId = scoredState.duelOpponentOf(duelWinnerId)!!.id
+            return applyElimination(
+                scoredState.copy(duelLoserId = loserId),
+                loserId
+            )
+        }
+
+        val counts = scoredState.votes.values.groupingBy { it }.eachCount()
         val maxVotes = counts.values.maxOrNull()!!
         val leaders = counts.filterValues { it == maxVotes }.keys
 
         if (leaders.size > 1) {
-            val goddess = state.players.firstOrNull { it.isGoddess }
+            val goddess = scoredState.players.firstOrNull { it.isGoddess }
             return if (goddess != null) {
                 // La Déesse de la Justice tranche l'égalité à la place d'une
                 // nouvelle manche, même si elle est elle-même éliminée : elle
                 // désigne le condamné parmi les joueurs à égalité.
-                state.copy(
+                scoredState.copy(
                     phase = GamePhase.GODDESS_HANDOFF,
                     activePlayerId = goddess.id,
                     eliminatedPlayerId = null,
                     voteTie = true
                 )
             } else {
-                state.copy(
+                scoredState.copy(
                     phase = GamePhase.ROUND_RESULT,
-                    activePlayerId = firstActivePlayerId(state.players),
+                    activePlayerId = firstActivePlayerId(scoredState.players),
                     eliminatedPlayerId = null,
                     voteTie = true
                 )
             }
         }
 
-        return applyElimination(state, leaders.single())
+        return applyElimination(scoredState, leaders.single())
+    }
+
+    /**
+     * Règle des Duelistes : si les deux duellistes encore en jeu ont voté
+     * pour des suspects différents, chacun gagne 1 point. Retourne le
+     * duelliste qui remporte le duel (null sinon) ainsi que l'état avec les
+     * points mis à jour.
+     *
+     * Les points étant attribués par paires, les duellistes atteignent le
+     * score gagnant ensemble : le cas « un seul atteint 3 points » ne se
+     * produit que si les scores ont divergé. En cas d'égalité au score
+     * gagnant, le duel est départagé par le vote du tour décisif : celui
+     * qui a désigné son adversaire comme suspect remporte le duel (il a
+     * osé voter contre son rival au moment décisif) ; si les deux se sont
+     * désignés mutuellement, ou si aucun ne l'a fait, personne n'est
+     * « premier » et le duel continue.
+     */
+    private fun scoreDuel(state: GameState): Pair<Int?, GameState> {
+        val duelists = state.players.filter { it.isDuelist && !it.eliminated }
+        if (duelists.size != 2) return null to state
+        val first = duelists[0]
+        val second = duelists[1]
+        val firstVote = state.votes[first.id]
+        val secondVote = state.votes[second.id]
+        if (firstVote == null || secondVote == null || firstVote == secondVote) {
+            return null to state
+        }
+        val firstScore = (state.duelPoints[first.id] ?: DUEL_STARTING_POINTS) + 1
+        val secondScore = (state.duelPoints[second.id] ?: DUEL_STARTING_POINTS) + 1
+        val scoredState = state.copy(
+            duelPoints = state.duelPoints +
+                (first.id to firstScore) +
+                (second.id to secondScore)
+        )
+        val winnerId = when {
+            firstScore >= DUEL_WINNING_SCORE && secondScore < DUEL_WINNING_SCORE -> first.id
+            secondScore >= DUEL_WINNING_SCORE && firstScore < DUEL_WINNING_SCORE -> second.id
+            firstScore >= DUEL_WINNING_SCORE && secondScore >= DUEL_WINNING_SCORE -> {
+                // Égalité au score gagnant : départage par le vote du tour
+                // décisif (voir KDoc).
+                val firstVotedAgainst = firstVote == second.id
+                val secondVotedAgainst = secondVote == first.id
+                when {
+                    firstVotedAgainst && !secondVotedAgainst -> first.id
+                    secondVotedAgainst && !firstVotedAgainst -> second.id
+                    else -> null
+                }
+            }
+            else -> null
+        }
+        return winnerId to scoredState
     }
 
     /**
@@ -531,6 +634,26 @@ class UndercoverGameEngine(
         return activeIds.getOrNull(currentIndex + 1)
     }
 
+    /**
+     * Identifiants des joueurs qui participent au vote, dans l'ordre de
+     * rotation : les joueurs encore en jeu, plus le Fantôme même éliminé
+     * (règle du Fantôme : il conserve son droit de vote, et son vote est
+     * compté dans les résultats). Sans Fantôme en jeu, cette liste est
+     * identique à celle des joueurs actifs.
+     */
+    private fun votingPlayerIds(players: List<Player>): List<Int> =
+        players.filter { !it.eliminated || it.isGhost }.map { it.id }
+
+    private fun nextVotingPlayerId(players: List<Player>, currentId: Int): Int? {
+        val votingIds = votingPlayerIds(players)
+        val currentIndex = votingIds.indexOf(currentId)
+        require(currentIndex >= 0) { "Le joueur actif ne fait pas partie de la rotation des votes." }
+        return votingIds.getOrNull(currentIndex + 1)
+    }
+
+    private fun firstVotingPlayerId(players: List<Player>): Int =
+        votingPlayerIds(players).firstOrNull() ?: players.first().id
+
     private fun firstActivePlayerId(players: List<Player>): Int =
         // La double élimination de la Vengeuse (avec le lien amoureux) peut
         // ne laisser aucun joueur actif : la partie est alors terminée et
@@ -555,8 +678,13 @@ class UndercoverGameEngine(
         const val DEFAULT_LOVERS_COUNT = 0
         const val DEFAULT_MEME_COUNT = 0
         const val DEFAULT_VENGEANCE_COUNT = 0
+        const val DEFAULT_DUELISTS_COUNT = 0
+        const val DEFAULT_GHOST_COUNT = 0
         const val MIN_PLAYERS_FOR_LOVERS = 5
         const val MIN_PLAYERS_FOR_VENGEANCE = 5
+        const val MIN_PLAYERS_FOR_DUELISTS = 5
+        const val DUEL_STARTING_POINTS = 1
+        const val DUEL_WINNING_SCORE = 3
         const val WHITE_WORD = "???"
     }
 }

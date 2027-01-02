@@ -250,6 +250,125 @@ class GameStateSerializationTest {
     }
 
     @Test
+    fun setupStateWithDuelistsCanBeSerialized() {
+        val setup = SetupUiState(duelistsCount = 1)
+
+        assertEquals(setup, roundTrip(setup))
+    }
+
+    @Test
+    fun gameStateWithDuelistsCanBeSerialized() {
+        val state = UndercoverGameEngine(Random(7)).start(
+            listOf("Alice", "Bruno", "Chloé", "David", "Emma", "Lucas"),
+            WordRepository.themes,
+            duelistsCount = 1
+        )
+        assertEquals(2, state.players.count { it.isDuelist })
+        assertEquals(2, state.duelPoints.size)
+
+        val restored = roundTrip(state) as GameState
+
+        assertEquals(state, restored)
+        assertEquals(2, restored.players.count { it.isDuelist })
+        assertEquals(state.duelPoints, restored.duelPoints)
+    }
+
+    @Test
+    fun setupStateWithGhostCanBeSerialized() {
+        val setup = SetupUiState(ghostCount = 1)
+
+        assertEquals(setup, roundTrip(setup))
+    }
+
+    @Test
+    fun gameStateWithGhostCanBeSerialized() {
+        val state = UndercoverGameEngine(Random(7)).start(
+            listOf("Alice", "Bruno", "Chloé", "David", "Emma", "Lucas"),
+            WordRepository.themes,
+            ghostCount = 1
+        )
+        assertEquals(1, state.players.count { it.isGhost })
+
+        val restored = roundTrip(state) as GameState
+
+        assertEquals(state, restored)
+        assertEquals(1, restored.players.count { it.isGhost })
+    }
+
+    @Test
+    fun gameStateWithEliminatedGhostVoteCanBeSerialized() {
+        // Cherche une graine dont le Fantôme est civil : tour 1 il est
+        // éliminé, tour 2 son vote fantôme est persisté dans les votes.
+        var gameEngine: UndercoverGameEngine? = null
+        var initial: GameState? = null
+        for (seed in 1..5000) {
+            val candidate = UndercoverGameEngine(Random(seed))
+            val started = candidate.start(
+                listOf("Alice", "Bruno", "Chloé", "David", "Emma"),
+                WordRepository.themes,
+                ghostCount = 1
+            )
+            val drawn = started.players.single { it.isGhost }
+            if (!drawn.isUndercover && !drawn.isWhite) {
+                gameEngine = candidate
+                initial = started
+                break
+            }
+        }
+        val engine = gameEngine ?: error("Aucune graine ne donne un Fantôme civil")
+        var state = initial ?: error("Aucune graine ne donne un Fantôme civil")
+        val ghost = state.players.single { it.isGhost }
+        val undercover = state.players.single { it.isUndercover }
+
+        // Tour 1 : tout le monde vote contre le Fantôme, qui vote pour
+        // l'Undercover.
+        state = advanceToVote(engine, state)
+        while (state.phase == GamePhase.VOTE || state.phase == GamePhase.VOTE_HANDOFF) {
+            state = if (state.phase == GamePhase.VOTE_HANDOFF) {
+                engine.votingStarted(state)
+            } else {
+                val suspect = if (state.activePlayerId == ghost.id) {
+                    undercover
+                } else {
+                    ghost
+                }
+                engine.vote(state, suspect.id)
+            }
+        }
+        assertEquals(GamePhase.ROUND_RESULT, state.phase)
+        assertTrue(state.playerById(ghost.id).eliminated)
+
+        // Tour 2 : le Fantôme éliminé vote encore ; son vote fantôme crée
+        // une égalité qui n'existerait pas sans lui.
+        state = advanceToVote(engine, engine.nextRound(state))
+        val civilians = state.activePlayers.filter { !it.isUndercover }
+        while (state.phase == GamePhase.VOTE || state.phase == GamePhase.VOTE_HANDOFF) {
+            state = if (state.phase == GamePhase.VOTE_HANDOFF) {
+                engine.votingStarted(state)
+            } else {
+                val suspect = when (state.activePlayerId) {
+                    undercover.id -> civilians[0]
+                    civilians[0].id -> undercover
+                    civilians[1].id -> civilians[0]
+                    civilians[2].id -> civilians[1]
+                    ghost.id -> civilians[1]
+                    else -> error("Votant inattendu : ${state.activePlayerId}")
+                }
+                engine.vote(state, suspect.id)
+            }
+        }
+        assertTrue(state.voteTie)
+        assertEquals(5, state.votes.size)
+        assertEquals(civilians[1].id, state.votes[ghost.id])
+
+        val restored = roundTrip(state) as GameState
+
+        assertEquals(state, restored)
+        assertEquals(civilians[1].id, restored.votes[ghost.id])
+        assertTrue(restored.playerById(ghost.id).eliminated)
+    }
+
+    @Test
     fun serialVersionUIDsArePinnedToStateSchemaVersion() {
         val classes = listOf(
             WordPair::class.java,
