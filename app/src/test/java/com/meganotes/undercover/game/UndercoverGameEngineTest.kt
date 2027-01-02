@@ -1970,6 +1970,433 @@ class UndercoverGameEngineTest {
         assertNull(result.winner)
     }
 
+    @Test
+    fun startAssignsTwoDuelistsWhenEnabled() {
+        val state = engine().start(
+            names.take(6),
+            listOf(themes.first()),
+            duelistsCount = 1
+        )
+
+        assertEquals(2, state.players.count { it.isDuelist })
+        assertEquals(2, state.duelPoints.size)
+        // Chaque duelliste démarre avec 1 point et conserve son mot et son
+        // camp.
+        state.players.filter { it.isDuelist }.forEach { player ->
+            assertEquals(UndercoverGameEngine.DUEL_STARTING_POINTS, state.duelPoints[player.id])
+            val expectedWord = when {
+                player.isUndercover -> state.pair.undercover
+                player.isWhite -> UndercoverGameEngine.WHITE_WORD
+                else -> state.pair.civilian
+            }
+            assertEquals(expectedWord, player.word)
+        }
+    }
+
+    @Test
+    fun startWithoutDuelistsAssignsNone() {
+        val state = engine().start(names.take(6), listOf(themes.first()))
+
+        assertEquals(0, state.players.count { it.isDuelist })
+        assertTrue(state.duelPoints.isEmpty())
+    }
+
+    @Test
+    fun startRejectsInvalidDuelistsCount() {
+        val gameEngine = engine()
+
+        assertThrows(IllegalArgumentException::class.java) {
+            gameEngine.start(names.take(6), listOf(themes.first()), duelistsCount = -1)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            gameEngine.start(names.take(6), listOf(themes.first()), duelistsCount = 2)
+        }
+    }
+
+    @Test
+    fun startRejectsDuelistsBelowFivePlayers() {
+        val gameEngine = engine()
+
+        assertThrows(IllegalArgumentException::class.java) {
+            gameEngine.start(names.take(4), listOf(themes.first()), duelistsCount = 1)
+        }
+        // À 5 joueurs, le rôle est accepté.
+        val state = gameEngine.start(names.take(5), listOf(themes.first()), duelistsCount = 1)
+        assertEquals(2, state.players.count { it.isDuelist })
+    }
+
+    @Test
+    fun duelistsCanComeFromAnyTeam() {
+        // Sur plusieurs graines, le tirage doit parfois désigner un
+        // Undercover, parfois un Mister White, parfois un civil parmi les
+        // duellistes : le rôle ne dépend pas du camp.
+        var seenUndercoverDuelist = false
+        var seenWhiteDuelist = false
+        var seenCivilianDuelist = false
+        for (seed in 1..200) {
+            val state = UndercoverGameEngine(Random(seed)).start(
+                names.take(6),
+                listOf(themes.first()),
+                undercoverCount = 1,
+                whiteCount = 1,
+                duelistsCount = 1
+            )
+            state.players.filter { it.isDuelist }.forEach { duelist ->
+                if (duelist.isUndercover) seenUndercoverDuelist = true
+                if (duelist.isWhite) seenWhiteDuelist = true
+                if (!duelist.isUndercover && !duelist.isWhite) seenCivilianDuelist = true
+            }
+        }
+        assertTrue(seenUndercoverDuelist)
+        assertTrue(seenWhiteDuelist)
+        assertTrue(seenCivilianDuelist)
+    }
+
+    @Test
+    fun duelistsVotingDifferentlyEarnEachAPoint() {
+        // 6 joueurs, 1 Undercover, deux duellistes civils : au premier
+        // tour, ils votent pour des suspects différents et gagnent chacun
+        // 1 point, tandis que le vote élimine un civil sans rapport.
+        val (gameEngine, initial) = startWithDuelists { state ->
+            state.players.filter { it.isDuelist }.all { !it.isUndercover && !it.isWhite }
+        }
+        val duelists = initial.players.filter { it.isDuelist }
+        val first = duelists[0]
+        val second = duelists[1]
+        val voteState = reachVote(gameEngine, initial)
+        val target = voteState.players.first {
+            !it.isUndercover && !it.isWhite && !it.isDuelist
+        }
+
+        val result = castVotes(gameEngine, voteState) { currentState, voter ->
+            when (voter.id) {
+                first.id -> currentState.playerById(second.id)
+                second.id -> currentState.playerById(target.id)
+                target.id -> currentState.players.single { it.isUndercover }
+                else -> currentState.playerById(target.id)
+            }
+        }
+
+        assertEquals(GamePhase.ROUND_RESULT, result.phase)
+        assertEquals(target.id, result.eliminatedPlayerId)
+        assertEquals(2, result.duelPoints[first.id])
+        assertEquals(2, result.duelPoints[second.id])
+        assertNull(result.duelLoserId)
+    }
+
+    @Test
+    fun duelistsVotingSameSuspectEarnNoPoint() {
+        // Mêmes duellistes, mais cette fois ils votent pour la même cible
+        // que tout le monde : aucun point n est attribué.
+        val (gameEngine, initial) = startWithDuelists { state ->
+            state.players.filter { it.isDuelist }.all { !it.isUndercover && !it.isWhite }
+        }
+        val duelists = initial.players.filter { it.isDuelist }
+        val first = duelists[0]
+        val second = duelists[1]
+        val voteState = reachVote(gameEngine, initial)
+        val target = voteState.players.first {
+            !it.isUndercover && !it.isWhite && !it.isDuelist
+        }
+
+        val result = castVotes(gameEngine, voteState) { currentState, voter ->
+            if (voter.id == target.id) {
+                currentState.players.single { it.isUndercover }
+            } else {
+                currentState.playerById(target.id)
+            }
+        }
+
+        assertEquals(GamePhase.ROUND_RESULT, result.phase)
+        assertEquals(target.id, result.eliminatedPlayerId)
+        assertEquals(1, result.duelPoints[first.id])
+        assertEquals(1, result.duelPoints[second.id])
+        assertNull(result.duelLoserId)
+    }
+
+    @Test
+    fun duelWonAtWinningScoreEliminatesOpponentAndOverridesVote() {
+        // Tour 1 : votes différents, chacun passe à 2 points, un civil est
+        // éliminé par le vote. Tour 2 : les duellistes atteignent 3 points
+        // ensemble ; le départage désigne celui qui a voté contre son
+        // adversaire, qui l élimine — le vote normal est court-circuité.
+        val (gameEngine, initial) = startWithDuelists { state ->
+            state.players.filter { it.isDuelist }.all { !it.isUndercover && !it.isWhite }
+        }
+        val duelists = initial.players.filter { it.isDuelist }
+        val first = duelists[0]
+        val second = duelists[1]
+
+        val voteState1 = reachVote(gameEngine, initial)
+        val target = voteState1.players.first {
+            !it.isUndercover && !it.isWhite && !it.isDuelist
+        }
+        val round1 = castVotes(gameEngine, voteState1) { currentState, voter ->
+            when (voter.id) {
+                first.id -> currentState.playerById(second.id)
+                second.id -> currentState.playerById(target.id)
+                target.id -> currentState.players.single { it.isUndercover }
+                else -> currentState.playerById(target.id)
+            }
+        }
+        assertEquals(GamePhase.ROUND_RESULT, round1.phase)
+        assertEquals(2, round1.duelPoints[first.id])
+        assertEquals(2, round1.duelPoints[second.id])
+
+        // Tour 2 : first vote contre son adversaire, second vote pour
+        // l'Undercover, tous les autres votent pour first.
+        val voteState2 = reachVote(gameEngine, gameEngine.nextRound(round1))
+        val undercover = voteState2.players.single { it.isUndercover }
+        val result = castVotes(gameEngine, voteState2) { currentState, voter ->
+            when (voter.id) {
+                first.id -> currentState.playerById(second.id)
+                second.id -> currentState.playerById(undercover.id)
+                else -> currentState.playerById(first.id)
+            }
+        }
+
+        // first menait le vote normal (3 voix) : sans le duel, first aurait
+        // été éliminé. Le duel est prioritaire : second est éliminé.
+        assertEquals(GamePhase.ROUND_RESULT, result.phase)
+        assertEquals(second.id, result.eliminatedPlayerId)
+        assertEquals(second.id, result.duelLoserId)
+        assertTrue(result.playerById(second.id).eliminated)
+        assertFalse(result.playerById(first.id).eliminated)
+        assertEquals(3, result.duelPoints[first.id])
+        assertEquals(3, result.duelPoints[second.id])
+
+        // La manche suivante conserve les points du duel mais réinitialise
+        // sa révélation.
+        val nextRound = gameEngine.nextRound(result)
+        assertEquals(3, nextRound.duelPoints[first.id])
+        assertEquals(3, nextRound.duelPoints[second.id])
+        assertNull(nextRound.duelLoserId)
+        assertNull(nextRound.eliminatedPlayerId)
+    }
+
+    @Test
+    fun duelTieAtWinningScoreWithMutualVotesKeepsDuelGoing() {
+        // Mêmes deux tours, mais au tour décisif les duellistes se votent
+        // mutuellement : personne n est « premier », le duel continue et le
+        // vote se résout normalement.
+        val (gameEngine, initial) = startWithDuelists { state ->
+            state.players.filter { it.isDuelist }.all { !it.isUndercover && !it.isWhite }
+        }
+        val duelists = initial.players.filter { it.isDuelist }
+        val first = duelists[0]
+        val second = duelists[1]
+
+        val voteState1 = reachVote(gameEngine, initial)
+        val target = voteState1.players.first {
+            !it.isUndercover && !it.isWhite && !it.isDuelist
+        }
+        val round1 = castVotes(gameEngine, voteState1) { currentState, voter ->
+            when (voter.id) {
+                first.id -> currentState.playerById(second.id)
+                second.id -> currentState.playerById(target.id)
+                target.id -> currentState.players.single { it.isUndercover }
+                else -> currentState.playerById(target.id)
+            }
+        }
+        assertEquals(GamePhase.ROUND_RESULT, round1.phase)
+
+        // Tour 2 : les duellistes se votent mutuellement ; les autres
+        // désignent un civil hors duel.
+        val voteState2 = reachVote(gameEngine, gameEngine.nextRound(round1))
+        val undercover = voteState2.players.single { it.isUndercover }
+        val others = voteState2.activePlayers.filter { !it.isUndercover && !it.isDuelist }
+        val result = castVotes(gameEngine, voteState2) { currentState, voter ->
+            when (voter.id) {
+                first.id -> currentState.playerById(second.id)
+                second.id -> currentState.playerById(first.id)
+                undercover.id -> currentState.playerById(others[0].id)
+                others[0].id -> currentState.playerById(undercover.id)
+                else -> currentState.playerById(others[0].id)
+            }
+        }
+
+        // Égalité au score gagnant avec votes mutuels : pas d élimination
+        // par duel, le vote élimine others[0] et les deux duellistes
+        // restent en jeu avec leurs points.
+        assertEquals(GamePhase.ROUND_RESULT, result.phase)
+        assertEquals(others[0].id, result.eliminatedPlayerId)
+        assertNull(result.duelLoserId)
+        assertEquals(3, result.duelPoints[first.id])
+        assertEquals(3, result.duelPoints[second.id])
+        assertFalse(result.playerById(first.id).eliminated)
+        assertFalse(result.playerById(second.id).eliminated)
+    }
+
+    @Test
+    fun duelWonAloneAtWinningScoreEliminatesOpponent() {
+        // Scores divergents (injectés) : first à 2 points, second à 1. Des
+        // votes différents portent first à 3 seul : il élimine second sans
+        // départage.
+        val (gameEngine, initial) = startWithDuelists { state ->
+            state.players.filter { it.isDuelist }.all { !it.isUndercover && !it.isWhite }
+        }
+        val duelists = initial.players.filter { it.isDuelist }
+        val first = duelists[0]
+        val second = duelists[1]
+        val voteState = reachVote(gameEngine, initial)
+        val boosted = voteState.copy(
+            duelPoints = mapOf(first.id to 2, second.id to 1)
+        )
+        val undercover = boosted.players.single { it.isUndercover }
+
+        val result = castVotes(gameEngine, boosted) { currentState, voter ->
+            when (voter.id) {
+                first.id -> currentState.playerById(second.id)
+                second.id -> currentState.playerById(undercover.id)
+                else -> currentState.playerById(first.id)
+            }
+        }
+
+        assertEquals(GamePhase.ROUND_RESULT, result.phase)
+        assertEquals(3, result.duelPoints[first.id])
+        assertEquals(2, result.duelPoints[second.id])
+        assertEquals(second.id, result.eliminatedPlayerId)
+        assertEquals(second.id, result.duelLoserId)
+        assertTrue(result.playerById(second.id).eliminated)
+    }
+
+    @Test
+    fun duelStopsWhenADuelistIsEliminated() {
+        // Tour 1 : le vote élimine first (duelliste) ; les points du tour
+        // sont comptés avant l élimination. Tour 2 : second est le seul
+        // duelliste encore en jeu, plus aucun point n est attribué.
+        val (gameEngine, initial) = startWithDuelists { state ->
+            state.players.filter { it.isDuelist }.all { !it.isUndercover && !it.isWhite }
+        }
+        val duelists = initial.players.filter { it.isDuelist }
+        val first = duelists[0]
+        val second = duelists[1]
+        val voteState1 = reachVote(gameEngine, initial)
+        val undercover = voteState1.players.single { it.isUndercover }
+
+        val round1 = castVotes(gameEngine, voteState1) { currentState, voter ->
+            if (voter.id == first.id) {
+                currentState.playerById(undercover.id)
+            } else {
+                currentState.playerById(first.id)
+            }
+        }
+        assertEquals(GamePhase.ROUND_RESULT, round1.phase)
+        assertEquals(first.id, round1.eliminatedPlayerId)
+        assertEquals(2, round1.duelPoints[first.id])
+        assertEquals(2, round1.duelPoints[second.id])
+
+        val voteState2 = reachVote(gameEngine, gameEngine.nextRound(round1))
+        val target = voteState2.activePlayers.first { !it.isUndercover && !it.isDuelist }
+        val round2 = castVotes(gameEngine, voteState2) { currentState, voter ->
+            if (voter.id == target.id) {
+                currentState.playerById(undercover.id)
+            } else {
+                currentState.playerById(target.id)
+            }
+        }
+
+        assertEquals(target.id, round2.eliminatedPlayerId)
+        assertEquals(2, round2.duelPoints[first.id])
+        assertEquals(2, round2.duelPoints[second.id])
+        assertNull(round2.duelLoserId)
+    }
+
+    @Test
+    fun duelEliminationOfWhiteVictimTriggersFinalGuess() {
+        // La victime d'un duel conserve ses droits : si c est un Mister
+        // White, il bénéficie de sa dernière chance comme après un vote.
+        val (gameEngine, initial) = startWithDuelists(
+            undercoverCount = 1,
+            whiteCount = 1
+        ) { state ->
+            val duelists = state.players.filter { it.isDuelist }
+            duelists.any { it.isWhite } && duelists.any { !it.isUndercover && !it.isWhite }
+        }
+        val duelists = initial.players.filter { it.isDuelist }
+        val first = duelists.first { !it.isUndercover && !it.isWhite }
+        val second = duelists.first { it.isWhite }
+
+        // Tour 1 : votes différents (2-2), un civil hors duel est éliminé.
+        val voteState1 = reachVote(gameEngine, initial)
+        val target = voteState1.players.first {
+            !it.isUndercover && !it.isWhite && !it.isDuelist
+        }
+        val round1 = castVotes(gameEngine, voteState1) { currentState, voter ->
+            when (voter.id) {
+                first.id -> currentState.playerById(second.id)
+                second.id -> currentState.playerById(target.id)
+                target.id -> currentState.players.single { it.isUndercover }
+                else -> currentState.playerById(target.id)
+            }
+        }
+        assertEquals(GamePhase.ROUND_RESULT, round1.phase)
+        assertEquals(2, round1.duelPoints[first.id])
+        assertEquals(2, round1.duelPoints[second.id])
+
+        // Tour 2 : first vote contre son adversaire White et remporte le
+        // départage à 3-3 ; le White éliminé a sa dernière chance.
+        val voteState2 = reachVote(gameEngine, gameEngine.nextRound(round1))
+        val undercover = voteState2.players.single { it.isUndercover }
+        val result = castVotes(gameEngine, voteState2) { currentState, voter ->
+            when (voter.id) {
+                first.id -> currentState.playerById(second.id)
+                second.id -> currentState.playerById(undercover.id)
+                else -> currentState.playerById(first.id)
+            }
+        }
+
+        assertEquals(GamePhase.FINAL_HANDOFF, result.phase)
+        assertEquals(second.id, result.activePlayerId)
+        assertEquals(second.id, result.eliminatedPlayerId)
+        assertEquals(second.id, result.duelLoserId)
+        assertTrue(result.playerById(second.id).eliminated)
+    }
+
+    @Test
+    fun duelOpponentLookupKeepsLinkSecretForNonDuelists() {
+        val state = engine().start(
+            names.take(6),
+            listOf(themes.first()),
+            duelistsCount = 1
+        )
+        val duelists = state.players.filter { it.isDuelist }
+        val first = duelists[0]
+        val second = duelists[1]
+
+        assertEquals(second.id, state.duelOpponentOf(first.id)?.id)
+        assertEquals(first.id, state.duelOpponentOf(second.id)?.id)
+        // Le lien reste secret pour les autres joueurs.
+        state.players.filterNot { it.isDuelist }.forEach { player ->
+            assertNull(state.duelOpponentOf(player.id))
+        }
+    }
+
+    /**
+     * Cherche une graine dont le tirage des Duelistes satisfait le
+     * prédicat, pour tester des configurations de camps précis sans les
+     * figer.
+     */
+    private fun startWithDuelists(
+        playerCount: Int = 6,
+        undercoverCount: Int = 1,
+        whiteCount: Int = 0,
+        predicate: (GameState) -> Boolean
+    ): Pair<UndercoverGameEngine, GameState> {
+        for (seed in 1..5000) {
+            val gameEngine = UndercoverGameEngine(Random(seed))
+            val state = gameEngine.start(
+                names.take(playerCount),
+                listOf(themes.first()),
+                undercoverCount = undercoverCount,
+                whiteCount = whiteCount,
+                duelistsCount = 1
+            )
+            if (predicate(state)) return gameEngine to state
+        }
+        error("Aucune graine ne satisfait le prédicat")
+    }
+
     /**
      * Cherche une graine dont le tirage de la Vengeuse satisfait le
      * prédicat, pour tester des configurations de camps précis sans les

@@ -798,6 +798,109 @@ class UndercoverViewModelTest {
         )
     }
 
+    @Test
+    fun duelistsCountIsCoercedBetweenZeroAndOne() {
+        viewModel.addPlayer() // 5 joueurs : le rôle est débloqué.
+        viewModel.onDuelistsCountChange(5)
+        assertEquals(1, viewModel.setupUiState.duelistsCount)
+
+        viewModel.onDuelistsCountChange(-1)
+        assertEquals(0, viewModel.setupUiState.duelistsCount)
+    }
+
+    @Test
+    fun duelistsCountRequiresFivePlayers() {
+        // 4 joueurs par défaut : le rôle reste désactivé.
+        viewModel.onDuelistsCountChange(1)
+        assertEquals(0, viewModel.setupUiState.duelistsCount)
+
+        viewModel.addPlayer()
+        viewModel.onDuelistsCountChange(1)
+        assertEquals(1, viewModel.setupUiState.duelistsCount)
+
+        // Retirer un joueur repasse sous le minimum : le rôle est borné à 0.
+        viewModel.removePlayer()
+        assertEquals(4, viewModel.setupUiState.playerNames.size)
+        assertEquals(0, viewModel.setupUiState.duelistsCount)
+    }
+
+    @Test
+    fun gameStartsWithDuelistsWhenEnabled() {
+        viewModel.addPlayer()
+        viewModel.onDuelistsCountChange(1)
+
+        viewModel.startGame()
+
+        val state = viewModel.gameState!!
+        assertEquals(2, state.players.count { it.isDuelist })
+        assertEquals(2, state.duelPoints.size)
+        state.players.filter { it.isDuelist }.forEach { player ->
+            assertEquals(UndercoverGameEngine.DUEL_STARTING_POINTS, state.duelPoints[player.id])
+        }
+    }
+
+    @Test
+    fun duelistsCountIsPersistedAndRestored() {
+        viewModel.addPlayer()
+        viewModel.onDuelistsCountChange(1)
+
+        assertEquals(
+            1,
+            savedStateHandle.get<SetupUiState>(UndercoverViewModel.SETUP_STATE_KEY)?.duelistsCount
+        )
+
+        val restored = UndercoverViewModel(
+            savedStateHandle,
+            UndercoverGameEngine(Random(1))
+        )
+        assertEquals(1, restored.setupUiState.duelistsCount)
+    }
+
+    @Test
+    fun restoredSetupStateClampsDuelistsCount() {
+        // Moins de 5 joueurs : le rôle est borné à 0.
+        savedStateHandle[UndercoverViewModel.SETUP_STATE_KEY] = SetupUiState(duelistsCount = 1)
+
+        val restored = UndercoverViewModel(
+            savedStateHandle,
+            UndercoverGameEngine(Random(1))
+        )
+
+        assertEquals(0, restored.setupUiState.duelistsCount)
+        // L'état borné est réécrit dans la sauvegarde pour rester synchronisé.
+        assertEquals(
+            restored.setupUiState,
+            savedStateHandle.get<SetupUiState>(UndercoverViewModel.SETUP_STATE_KEY)
+        )
+    }
+
+    @Test
+    fun restoredSetupStateClampsExcessDuelistsCount() {
+        savedStateHandle[UndercoverViewModel.SETUP_STATE_KEY] = SetupUiState(
+            playerNames = List(6) { "Joueur ${it + 1}" },
+            duelistsCount = 7
+        )
+
+        val restored = UndercoverViewModel(
+            savedStateHandle,
+            UndercoverGameEngine(Random(1))
+        )
+
+        assertEquals(1, restored.setupUiState.duelistsCount)
+    }
+
+    @Test
+    fun rematchKeepsDuelistsEnabled() {
+        viewModel.addPlayer()
+        viewModel.onDuelistsCountChange(1)
+        viewModel.startGame()
+        val firstState = viewModel.gameState!!
+
+        viewModel.rematch(firstState)
+
+        assertEquals(2, viewModel.gameState!!.players.count { it.isDuelist })
+    }
+
     private fun advanceToClue(): GameState {
         var state = viewModel.gameState!!
         while (state.phase != GamePhase.CLUE) {

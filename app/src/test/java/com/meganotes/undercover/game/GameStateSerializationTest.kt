@@ -250,6 +250,30 @@ class GameStateSerializationTest {
     }
 
     @Test
+    fun setupStateWithDuelistsCanBeSerialized() {
+        val setup = SetupUiState(duelistsCount = 1)
+
+        assertEquals(setup, roundTrip(setup))
+    }
+
+    @Test
+    fun gameStateWithDuelistsCanBeSerialized() {
+        val state = UndercoverGameEngine(Random(7)).start(
+            listOf("Alice", "Bruno", "Chloé", "David", "Emma", "Lucas"),
+            WordRepository.themes,
+            duelistsCount = 1
+        )
+        assertEquals(2, state.players.count { it.isDuelist })
+        assertEquals(2, state.duelPoints.size)
+
+        val restored = roundTrip(state) as GameState
+
+        assertEquals(state, restored)
+        assertEquals(2, restored.players.count { it.isDuelist })
+        assertEquals(state.duelPoints, restored.duelPoints)
+    }
+
+    @Test
     fun serialVersionUIDsArePinnedToStateSchemaVersion() {
         val classes = listOf(
             WordPair::class.java,

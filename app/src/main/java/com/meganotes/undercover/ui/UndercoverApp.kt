@@ -179,13 +179,15 @@ private fun SetupScreen(
                 loversCount = state.loversCount,
                 memeCount = state.memeCount,
                 vengeuseCount = state.vengeuseCount,
+                duelistsCount = state.duelistsCount,
                 playerCount = state.playerNames.size,
                 onUndercoverChange = viewModel::onUndercoverCountChange,
                 onWhiteChange = viewModel::onWhiteCountChange,
                 onGoddessChange = viewModel::onGoddessCountChange,
                 onLoversChange = viewModel::onLoversCountChange,
                 onMemeChange = viewModel::onMemeCountChange,
-                onVengeuseChange = viewModel::onVengeuseCountChange
+                onVengeuseChange = viewModel::onVengeuseCountChange,
+                onDuelistsChange = viewModel::onDuelistsCountChange
             )
         }
         item {
@@ -364,13 +366,15 @@ private fun RolesCard(
     loversCount: Int,
     memeCount: Int,
     vengeuseCount: Int,
+    duelistsCount: Int,
     playerCount: Int,
     onUndercoverChange: (Int) -> Unit,
     onWhiteChange: (Int) -> Unit,
     onGoddessChange: (Int) -> Unit,
     onLoversChange: (Int) -> Unit,
     onMemeChange: (Int) -> Unit,
-    onVengeuseChange: (Int) -> Unit
+    onVengeuseChange: (Int) -> Unit,
+    onDuelistsChange: (Int) -> Unit
 ) {
     val maxSpecial = (playerCount - 1).coerceAtLeast(1)
     val maxWhite = (maxSpecial - undercoverCount).coerceAtLeast(0)
@@ -437,6 +441,15 @@ private fun RolesCard(
                 max = if (playerCount >= UndercoverGameEngine.MIN_PLAYERS_FOR_VENGEANCE) 1 else 0,
                 onChange = onVengeuseChange
             )
+            RoleStepper(
+                emoji = "⚔️",
+                label = "Les Duelistes",
+                description = "Deux joueurs rivaux : à chaque vote où ils votent différemment, chacun gagne 1 point. À 3 points, celui qui a voté contre son rival élimine l’autre.",
+                count = duelistsCount,
+                min = 0,
+                max = if (playerCount >= UndercoverGameEngine.MIN_PLAYERS_FOR_DUELISTS) 1 else 0,
+                onChange = onDuelistsChange
+            )
             Text(
                 text = "${playerCount - undercoverCount - whiteCount} civils • au moins 1 civil requis" +
                     (if (playerCount < UndercoverGameEngine.MIN_PLAYERS_FOR_LOVERS) {
@@ -446,6 +459,11 @@ private fun RolesCard(
                     }) +
                     (if (playerCount < UndercoverGameEngine.MIN_PLAYERS_FOR_VENGEANCE) {
                         " • Vengeuse dès ${UndercoverGameEngine.MIN_PLAYERS_FOR_VENGEANCE} joueurs"
+                    } else {
+                        ""
+                    }) +
+                    (if (playerCount < UndercoverGameEngine.MIN_PLAYERS_FOR_DUELISTS) {
+                        " • Duelistes dès ${UndercoverGameEngine.MIN_PLAYERS_FOR_DUELISTS} joueurs"
                     } else {
                         ""
                     }),
@@ -506,6 +524,12 @@ private fun GameScreen(
             themeName = state.themeName,
             // Seuls les amoureux apprennent l'identité de leur partenaire.
             loverPartnerName = state.loverPartnerOf(state.activePlayerId)?.name,
+            // Seuls les duellistes apprennent l'identité de leur adversaire
+            // et le score du duel.
+            duelOpponentName = state.duelOpponentOf(state.activePlayerId)?.name,
+            duelScore = state.duelPoints[state.activePlayerId] ?: 0,
+            duelOpponentScore = state.duelOpponentOf(state.activePlayerId)
+                ?.let { state.duelPoints[it.id] } ?: 0,
             onWordHidden = { viewModel.onWordHidden(state) },
             modifier = modifier
         )
@@ -622,6 +646,9 @@ private fun WordRevealScreen(
     player: Player,
     themeName: String,
     loverPartnerName: String?,
+    duelOpponentName: String?,
+    duelScore: Int,
+    duelOpponentScore: Int,
     onWordHidden: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -699,6 +726,18 @@ private fun WordRevealScreen(
         if (player.isAvenger) {
             Text(
                 text = "🔥 Tu es la Vengeuse : si tu es éliminée, tu désignes immédiatement un autre joueur, qui est éliminé avec toi.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.primary,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(bottom = 20.dp)
+            )
+        }
+        if (player.isDuelist && duelOpponentName != null) {
+            Text(
+                text = "⚔️ Tu es l’un des Duelistes : ton adversaire est $duelOpponentName. " +
+                    "À chaque tour de vote où vous votez pour des suspects différents, vous gagnez chacun 1 point. " +
+                    "À ${UndercoverGameEngine.DUEL_WINNING_SCORE} points, celui qui a voté contre son adversaire élimine l’autre ! " +
+                    "Score : toi $duelScore – $duelOpponentScore $duelOpponentName.",
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.primary,
                 textAlign = TextAlign.Center,
@@ -1019,6 +1058,31 @@ private fun RoundResultScreen(
                 textAlign = TextAlign.Center
             )
         }
+        // Règle des Duelistes : le score du duel est affiché à chaque manche,
+        // et le duel remporté est révélé.
+        if (state.duelPoints.isNotEmpty()) {
+            val duelists = state.players.filter { it.isDuelist }
+            if (duelists.size == 2) {
+                val first = duelists[0]
+                val second = duelists[1]
+                Text(
+                    text = "⚔️ Duel : ${first.name} ${state.duelPoints[first.id] ?: 0} – ${state.duelPoints[second.id] ?: 0} ${second.name}",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+        state.duelLoserId?.let { loserId ->
+            val loser = state.playerById(loserId)
+            val winner = state.duelOpponentOf(loserId)
+            Text(
+                text = "⚔️ ${winner?.name} remporte son duel contre ${loser.name} (${UndercoverGameEngine.DUEL_WINNING_SCORE} points) : ${loser.name} est éliminé !",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.primary,
+                textAlign = TextAlign.Center
+            )
+        }
         VoteSummary(state)
         PrimaryButton(label = "Manche suivante", onClick = onNextRound)
     }
@@ -1151,6 +1215,18 @@ private fun GameOverScreen(
                 textAlign = TextAlign.Center
             )
         }
+        // Règle des Duelistes : le duel remporté reste révélé en fin de
+        // partie.
+        state.duelLoserId?.let { loserId ->
+            val loser = state.playerById(loserId)
+            val winner = state.duelOpponentOf(loserId)
+            Text(
+                text = "⚔️ ${winner?.name} a remporté son duel contre ${loser.name} : c’étaient les Duelistes, et ${loser.name} est éliminé.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.primary,
+                textAlign = TextAlign.Center
+            )
+        }
         Card(
             colors = CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.primaryContainer
@@ -1219,7 +1295,8 @@ private fun GameOverScreen(
                                 } + (if (player.isGoddess) " ⚖️" else "") +
                                     (if (player.isLover) " 💕" else "") +
                                     (if (player.isMeme) " 🎭" else "") +
-                                    (if (player.isAvenger) " 🔥" else ""),
+                                    (if (player.isAvenger) " 🔥" else "") +
+                                    (if (player.isDuelist) " ⚔️" else ""),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = if (player.isUndercover) {
                                     MaterialTheme.colorScheme.primary

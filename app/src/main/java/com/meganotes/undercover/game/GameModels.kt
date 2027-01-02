@@ -10,7 +10,7 @@ import java.io.Serializable
  * BadParcelableException sur Android) puis invalidés au lieu d'être lus
  * silencieusement.
  */
-internal const val STATE_SERIAL_VERSION: Long = 6L
+internal const val STATE_SERIAL_VERSION: Long = 7L
 
 data class WordPair(
     val civilian: String,
@@ -58,6 +58,16 @@ data class Player(
      * chaîne (partenaire amoureux, victime d'une vengeance).
      */
     val isAvenger: Boolean = false,
+    /**
+     * Les Duelistes : deux joueurs tirés au sort qui s'affrontent, quel que
+     * soit leur camp (civil, Undercover ou Mister White) — chacun conserve
+     * son mot et son rôle. À chaque tour de vote où ils votent pour des
+     * suspects différents, chacun gagne 1 point (GameState.duelPoints) ;
+     * le premier à 3 points élimine son adversaire (voir scoreDuel et
+     * resolveVotes dans le moteur). Chacun connaît l'identité de son
+     * adversaire (GameState.duelOpponentOf).
+     */
+    val isDuelist: Boolean = false,
     val eliminated: Boolean = false
 ) : Serializable {
     companion object {
@@ -113,6 +123,20 @@ data class GameState(
      * Réinitialisé à chaque nouvelle manche.
      */
     val vengeanceVictimId: Int? = null,
+    /**
+     * Points des Duelistes (identifiant de joueur → score), vides quand le
+     * rôle n'est pas en jeu. Chaque duelliste démarre à 1 point ; à chaque
+     * tour de vote où les deux duellistes encore en jeu votent pour des
+     * suspects différents, chacun gagne 1 point. Conservés d'une manche à
+     * l'autre : le premier à 3 points élimine son adversaire.
+     */
+    val duelPoints: Map<Int, Int> = emptyMap(),
+    /**
+     * Duelliste éliminé par le duel lors de la dernière résolution (règle
+     * des Duelistes) : non nul, le duel remporté est révélé sur l'écran de
+     * résultat. Réinitialisé à chaque nouvelle manche.
+     */
+    val duelLoserId: Int? = null,
     val voteTie: Boolean = false,
     val winner: Winner? = null,
     val finalGuess: String? = null
@@ -146,6 +170,17 @@ data class GameState(
         val player = players.firstOrNull { it.id == playerId } ?: return null
         if (!player.isLover) return null
         return players.firstOrNull { it.isLover && it.id != playerId }
+    }
+
+    /**
+     * Adversaire du duelliste désigné : null si ce joueur n'est pas
+     * duelliste — le lien doit rester secret pour les autres joueurs — ou
+     * si son adversaire est introuvable.
+     */
+    fun duelOpponentOf(playerId: Int): Player? {
+        val player = players.firstOrNull { it.id == playerId } ?: return null
+        if (!player.isDuelist) return null
+        return players.firstOrNull { it.isDuelist && it.id != playerId }
     }
 
     companion object {
