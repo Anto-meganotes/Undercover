@@ -149,7 +149,7 @@ class UndercoverViewModelTest {
 
     @Test
     fun savedStateIsRestored() {
-        viewModel.onPlayerNameChange(0, "Alice")
+        viewModel.onWhiteCountChange(1)
         viewModel.startGame()
         val expectedSetup = viewModel.setupUiState
         val expectedGame = viewModel.gameState
@@ -360,7 +360,7 @@ class UndercoverViewModelTest {
 
     @Test
     fun unreadableGameStateDoesNotInvalidateSavedSetup() {
-        viewModel.onPlayerNameChange(0, "Alice")
+        viewModel.onWhiteCountChange(1)
         val expectedSetup = viewModel.setupUiState
         savedStateHandle[UndercoverViewModel.GAME_STATE_KEY] = "état v1.1 illisible"
 
@@ -395,12 +395,17 @@ class UndercoverViewModelTest {
     }
 
     @Test
-    fun longPlayerNameIsTruncated() {
-        viewModel.onPlayerNameChange(0, "A".repeat(100))
+    fun longRegistrationNameIsTruncated() {
+        // Les pseudos ne se saisissent plus dans l'écran de configuration :
+        // la troncature est garantie à la saisie pendant l'inscription.
+        viewModel.startGame()
+        viewModel.onAnnouncementConfirmed()
+
+        viewModel.onRegistrationNameChange("A".repeat(100))
 
         assertEquals(
             UndercoverGameEngine.MAX_PLAYER_NAME_LENGTH,
-            viewModel.setupUiState.playerNames.first().length
+            viewModel.gameState!!.activePlayer.name.length
         )
     }
 
@@ -1398,6 +1403,26 @@ class UndercoverViewModelTest {
         viewModel.onPlayerPhotoChange(null)
 
         assertNull(viewModel.gameState!!.activePlayer.photoUri)
+    }
+
+    @Test
+    fun backgroundDuringCaptureKeepsPhotoAndPhase() {
+        // Non-régression (photo invisible à l'inscription) : l'ouverture de
+        // l'app caméra passe l'app en arrière-plan (ON_STOP ->
+        // onAppBackgrounded). En phase WORD_HANDOFF, cela ne doit ni changer
+        // la phase, ni avancer le joueur, ni perdre la photo persistée.
+        viewModel.startGame()
+        viewModel.onAnnouncementConfirmed()
+        val uri = "content://com.meganotes.undercover.fileprovider/profile_photos/player_1.jpg"
+        viewModel.onPlayerPhotoChange(uri)
+        val before = viewModel.gameState!!
+
+        viewModel.onAppBackgrounded()
+
+        val after = viewModel.gameState!!
+        assertEquals(GamePhase.WORD_HANDOFF, after.phase)
+        assertEquals(before.activePlayerId, after.activePlayerId)
+        assertEquals(uri, after.activePlayer.photoUri)
     }
 
     @Test

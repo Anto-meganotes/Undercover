@@ -1,7 +1,6 @@
 package com.meganotes.undercover
 
 import android.os.Bundle
-import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -13,7 +12,9 @@ import com.meganotes.undercover.ui.theme.UndercoverTheme
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        // FLAG_SECURE n'est plus posé ici : il bloque les captures sur toute
+        // l'app. Il est appliqué/retiré selon la phase courante par
+        // ScreenshotSecurityEffect (uniquement les écrans privés).
         enableEdgeToEdge()
         setContent {
             UndercoverTheme {

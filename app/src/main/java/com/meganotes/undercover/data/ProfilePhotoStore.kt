@@ -20,7 +20,7 @@ import java.io.FileOutputStream
  * Seule l'URI d'un fichier privé est persistée (Player.photoUri, donc
  * GameState dans le SavedStateHandle) — jamais de bitmap.
  *
- * À l'import (capture appareil photo ou sélection galerie), l'image est
+ * À l'import d'une capture appareil photo, l'image est
  * décodée en tenant compte de l'orientation EXIF (ImageDecoder sur API 28+,
  * qui l'applique nativement), rééchantillonnée à [MAX_DIMENSION_PX] puis
  * réencodée en JPEG sans métadonnées : les fichiers restent légers et
@@ -40,24 +40,30 @@ class ProfilePhotoStore(private val context: Context) {
     /**
      * Crée le fichier cible d'une capture appareil photo et retourne son URI
      * FileProvider. Les captures abandonnées (processus tué en pleine
-     * capture) sont nettoyées au passage : une nouvelle capture implique
-     * qu'aucune autre n'est en cours. Le fichier temporaire est à supprimer
-     * (via [delete]) après import ou en cas d'annulation.
+     * capture) sont nettoyées au passage, mais seulement les plus anciennes
+     * ([CAPTURE_MAX_AGE_MS]) : un résultat de capture peut être redistribué
+     * après la mort du processus et référencer un fichier temporaire encore
+     * récent, qu'il ne faut pas supprimer avant son import. Le fichier
+     * temporaire est à supprimer (via [delete]) après import ou en cas
+     * d'annulation.
      */
     fun createCaptureUri(): Uri {
+        val oldestKeptMs = System.currentTimeMillis() - CAPTURE_MAX_AGE_MS
         directory.listFiles { file -> file.name.startsWith(CAPTURE_PREFIX) }
-            ?.forEach { it.delete() }
+            ?.forEach { file ->
+                if (file.lastModified() < oldestKeptMs) file.delete()
+            }
         val file = File(directory, "$CAPTURE_PREFIX${uniqueSuffix()}.jpg")
         file.createNewFile()
         return FileProvider.getUriForFile(context, authority, file)
     }
 
     /**
-     * Importe une image source (URI de capture ou de galerie) dans le
-     * stockage privé : décodage, rééchantillonnage et réencodage JPEG.
-     * Retourne l'URI FileProvider du fichier privé créé, ou null si la
-     * source est illisible ou si l'encodage échoue (aucun fichier invalide
-     * ne fuit dans ce cas).
+     * Importe une capture (URI du fichier temporaire créé par
+     * [createCaptureUri]) dans le stockage privé : décodage,
+     * rééchantillonnage et réencodage JPEG. Retourne l'URI FileProvider du
+     * fichier privé créé, ou null si la source est illisible ou si
+     * l'encodage échoue (aucun fichier invalide ne fuit dans ce cas).
      */
     fun importPhoto(source: Uri): Uri? {
         val decoded = decode(source) ?: return null
@@ -152,6 +158,9 @@ class ProfilePhotoStore(private val context: Context) {
         private const val DIRECTORY_NAME = "profile_photos"
         private const val AUTHORITY_SUFFIX = ".fileprovider"
         private const val CAPTURE_PREFIX = "capture_"
+
+        /** Âge maximal (ms) d'un fichier temporaire de capture conservé. */
+        private const val CAPTURE_MAX_AGE_MS = 60 * 60 * 1000L
 
         /** Plus grande dimension (px) des photos stockées. */
         const val MAX_DIMENSION_PX = 512
