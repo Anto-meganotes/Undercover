@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Variante ronde du logo Undercover « Nuit infiltration » : même œil
+     stylisé sur fond circulaire violet nuit dégradé. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Fond nuit circulaire : dégradé vertical violet profond -->
+    <path android:pathData="M54,0a54,54 0 1,1 0,108a54,54 0 1,1 0,-108Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startColor="#FF221441"
+                android:centerColor="#FF1A1030"
+                android:endColor="#FF100820"
+                android:angle="270"
+                android:type="linear" />
+        </aapt:attr>
+    </path>
+    <!-- Halo lavande subtil derrière l'iris -->
+    <path
+        android:fillColor="#FFB79CED"
+        android:fillAlpha="0.12"
+        android:pathData="M35,54a19,19 0 1,1 38,0a19,19 0 1,1 -38,0Z" />
+    <!-- Contour de l'œil en amande (évoque une ouverture de masque) -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#FFC9B8F5"
+        android:strokeWidth="4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M24,54Q39,37 54,37Q69,37 84,54Q69,71 54,71Q39,71 24,54Z" />
+    <!-- Iris : dégradé lavande -->
+    <path android:pathData="M42,54a12,12 0 1,1 24,0a12,12 0 1,1 -24,0Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startColor="#FFE4D9FF"
+                android:endColor="#FFA78BFA"
+                android:angle="270"
+                android:type="linear" />
+        </aapt:attr>
+    </path>
+    <!-- Pupille nuit -->
+    <path
+        android:fillColor="#FF1A1030"
+        android:pathData="M49,54a5,5 0 1,1 10,0a5,5 0 1,1 -10,0Z" />
+    <!-- Reflet -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillAlpha="0.9"
+        android:pathData="M56.3,49.5a2.2,2.2 0 1,1 4.4,0a2.2,2.2 0 1,1 -4.4,0Z" />
+</vector>

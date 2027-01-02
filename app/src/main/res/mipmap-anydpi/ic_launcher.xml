@@ -1,13 +1,56 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Logo Undercover « Nuit infiltration » : œil stylisé (lecture masque)
+     sur fond violet nuit dégradé. Vector anydpi : couvre toutes les densités
+     (minSdk 26, support natif des VectorDrawable). L'AGP ne génère pas de
+     variantes PNG mdpi..xxxhdpi depuis un vector ; pour en produire :
+     Android Studio > clic droit sur res > New > Image Asset > Launcher Icons. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="48dp"
     android:height="48dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- Fond nuit : dégradé vertical violet profond -->
+    <path android:pathData="M0,0h108v108h-108z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startColor="#FF221441"
+                android:centerColor="#FF1A1030"
+                android:endColor="#FF100820"
+                android:angle="270"
+                android:type="linear" />
+        </aapt:attr>
+    </path>
+    <!-- Halo lavande subtil derrière l'iris -->
     <path
-        android:fillColor="#FF6750A4"
-        android:pathData="M0,0h108v108h-108z" />
+        android:fillColor="#FFB79CED"
+        android:fillAlpha="0.12"
+        android:pathData="M35,54a19,19 0 1,1 38,0a19,19 0 1,1 -38,0Z" />
+    <!-- Contour de l'œil en amande (évoque une ouverture de masque) -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#FFC9B8F5"
+        android:strokeWidth="4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M24,54Q39,37 54,37Q69,37 84,54Q69,71 54,71Q39,71 24,54Z" />
+    <!-- Iris : dégradé lavande -->
+    <path android:pathData="M42,54a12,12 0 1,1 24,0a12,12 0 1,1 -24,0Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startColor="#FFE4D9FF"
+                android:endColor="#FFA78BFA"
+                android:angle="270"
+                android:type="linear" />
+        </aapt:attr>
+    </path>
+    <!-- Pupille nuit -->
+    <path
+        android:fillColor="#FF1A1030"
+        android:pathData="M49,54a5,5 0 1,1 10,0a5,5 0 1,1 -10,0Z" />
+    <!-- Reflet -->
     <path
         android:fillColor="#FFFFFFFF"
-        android:pathData="M54,24c-11,0 -20,8 -20,19h10c0,-6 4,-10 10,-10s10,4 10,10c0,8 -10,9 -10,18h10c0,-6 10,-8 10,-18c0,-11 -9,-19 -20,-19zM48,78a6,6 0,1 0 12,0a6,6 0,1 0 -12,0z" />
+        android:fillAlpha="0.9"
+        android:pathData="M56.3,49.5a2.2,2.2 0 1,1 4.4,0a2.2,2.2 0 1,1 -4.4,0Z" />
 </vector>
