@@ -647,7 +647,7 @@ class UndercoverGameEngine(
     private fun nextVotingPlayerId(players: List<Player>, currentId: Int): Int? {
         val votingIds = votingPlayerIds(players)
         val currentIndex = votingIds.indexOf(currentId)
-        require(currentIndex >= 0) { "Le joueur actif ne peut pas voter." }
+        require(currentIndex >= 0) { "Le joueur actif ne fait pas partie de la rotation des votes." }
         return votingIds.getOrNull(currentIndex + 1)
     }
 

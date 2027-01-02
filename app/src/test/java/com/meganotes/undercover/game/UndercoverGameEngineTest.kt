@@ -2829,6 +2829,109 @@ class UndercoverGameEngineTest {
         assertFalse(result.votes.containsKey(firstTarget.id))
     }
 
+    @Test
+    fun eliminatedGhostFirstInVotingRotationVotesFirst() {
+        // Le Fantôme éliminé porte l'identifiant le plus faible : il ouvre
+        // la rotation des votes du tour suivant, avant les joueurs actifs.
+        val (gameEngine, initial) = startWithGhost(playerCount = 5) { state ->
+            val ghost = state.players.single { it.isGhost }
+            ghost.id == 0 && !ghost.isUndercover && !ghost.isWhite
+        }
+        val ghost = initial.players.single { it.isGhost }
+        val undercover = initial.players.single { it.isUndercover }
+
+        // Tour 1 : le Fantôme est éliminé.
+        val voteState1 = reachVote(gameEngine, initial)
+        val round1 = castVotes(gameEngine, voteState1) { currentState, voter ->
+            if (voter.id == ghost.id) {
+                currentState.playerById(undercover.id)
+            } else {
+                currentState.playerById(ghost.id)
+            }
+        }
+        assertEquals(GamePhase.ROUND_RESULT, round1.phase)
+        assertTrue(round1.playerById(ghost.id).eliminated)
+
+        // Tour 2 : après les indices des 4 actifs, le Fantôme éliminé
+        // ouvre le vote.
+        var state = gameEngine.nextRound(round1)
+        repeat(4) {
+            assertEquals(GamePhase.CLUE, state.phase)
+            state = gameEngine.clueSubmitted(state)
+        }
+        assertEquals(GamePhase.VOTE_HANDOFF, state.phase)
+        assertEquals(ghost.id, state.activePlayerId)
+        state = gameEngine.votingStarted(state)
+        assertEquals(GamePhase.VOTE, state.phase)
+        assertEquals(ghost.id, state.activePlayerId)
+
+        // Le Fantôme vote en premier, puis la rotation passe aux actifs.
+        val firstSuspect = state.activePlayers.first()
+        state = gameEngine.vote(state, firstSuspect.id)
+        assertEquals(firstSuspect.id, state.votes[ghost.id])
+        assertEquals(GamePhase.VOTE_HANDOFF, state.phase)
+        assertFalse(state.activePlayerId == ghost.id)
+    }
+
+    @Test
+    fun eliminatedGhostGoddessKeepsBothPowers() {
+        // Le Fantôme est aussi la Déesse de la Justice. Éliminé au tour 1,
+        // il vote encore au tour 2 (son vote fantôme crée l'égalité) et
+        // tranche cette égalité, son pouvoir de Déesse lui survivant.
+        val (gameEngine, initial) = startWithGhost(playerCount = 5, goddessCount = 1) { state ->
+            val ghost = state.players.single { it.isGhost }
+            ghost.isGoddess && !ghost.isUndercover && !ghost.isWhite
+        }
+        val ghost = initial.players.single { it.isGhost }
+        val undercover = initial.players.single { it.isUndercover }
+
+        // Tour 1 : tout le monde vote contre le Fantôme-Déesse, qui vote
+        // pour l'Undercover.
+        val voteState1 = reachVote(gameEngine, initial)
+        val round1 = castVotes(gameEngine, voteState1) { currentState, voter ->
+            if (voter.id == ghost.id) {
+                currentState.playerById(undercover.id)
+            } else {
+                currentState.playerById(ghost.id)
+            }
+        }
+        assertEquals(GamePhase.ROUND_RESULT, round1.phase)
+        assertTrue(round1.playerById(ghost.id).eliminated)
+
+        // Tour 2 : le vote fantôme de ghost crée une égalité entre
+        // civilians[0] et civilians[1] ; la Déesse éliminée la tranche.
+        val voteState2 = reachVote(gameEngine, gameEngine.nextRound(round1))
+        val civilians = voteState2.activePlayers.filter { !it.isUndercover }
+        val result = castVotes(gameEngine, voteState2) { currentState, voter ->
+            when (voter.id) {
+                undercover.id -> currentState.playerById(civilians[0].id)
+                civilians[0].id -> currentState.playerById(undercover.id)
+                civilians[1].id -> currentState.playerById(civilians[0].id)
+                civilians[2].id -> currentState.playerById(civilians[1].id)
+                ghost.id -> currentState.playerById(civilians[1].id)
+                else -> error("Votant inattendu : ${voter.id}")
+            }
+        }
+
+        assertEquals(GamePhase.GODDESS_HANDOFF, result.phase)
+        assertEquals(ghost.id, result.activePlayerId)
+        assertTrue(result.playerById(ghost.id).eliminated)
+        assertTrue(result.voteTie)
+        assertEquals(civilians[1].id, result.votes[ghost.id])
+        assertEquals(
+            setOf(civilians[0].id, civilians[1].id),
+            result.tieCandidates.map { it.id }.toSet()
+        )
+
+        // La Déesse éliminée désigne le condamné parmi les joueurs à
+        // égalité, comme si elle était encore en jeu.
+        val verdict = gameEngine.goddessVerdictStarted(result)
+        assertEquals(GamePhase.GODDESS_VERDICT, verdict.phase)
+        val condemned = gameEngine.goddessCondemn(verdict, civilians[0].id)
+        assertEquals(civilians[0].id, condemned.eliminatedPlayerId)
+        assertTrue(condemned.playerById(civilians[0].id).eliminated)
+    }
+
     /**
      * Cherche une graine dont le tirage du Fantôme satisfait le prédicat,
      * pour tester des configurations de camps précis sans les figer.
@@ -2837,6 +2940,7 @@ class UndercoverGameEngineTest {
         playerCount: Int = 6,
         undercoverCount: Int = 1,
         whiteCount: Int = 0,
+        goddessCount: Int = 0,
         predicate: (GameState) -> Boolean
     ): Pair<UndercoverGameEngine, GameState> {
         for (seed in 1..5000) {
@@ -2846,6 +2950,7 @@ class UndercoverGameEngineTest {
                 listOf(themes.first()),
                 undercoverCount = undercoverCount,
                 whiteCount = whiteCount,
+                goddessCount = goddessCount,
                 ghostCount = 1
             )
             if (predicate(state)) return gameEngine to state
