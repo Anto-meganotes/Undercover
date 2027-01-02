@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -317,7 +318,7 @@ private fun PlayersCard(
                     onClick = onRemovePlayer,
                     enabled = playerCount > UndercoverGameEngine.MIN_PLAYERS
                 ) {
-                    Text("−", fontSize = 22.sp)
+                    Text("−", fontSize = 24.sp)
                 }
                 Text(
                     text = playerCount.toString(),
@@ -328,7 +329,7 @@ private fun PlayersCard(
                     onClick = onAddPlayer,
                     enabled = playerCount < UndercoverGameEngine.MAX_PLAYERS
                 ) {
-                    Text("+", fontSize = 22.sp)
+                    Text("+", fontSize = 24.sp)
                 }
             }
             // Les pseudos ne se saisissent plus ici : chacun les choisit à
@@ -354,44 +355,51 @@ private fun RoleStepper(
     max: Int,
     onChange: (Int) -> Unit
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        RoleEmojiBadge(emoji = emoji, color = color)
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .padding(horizontal = 12.dp)
+    // Lisibilité : le titre et le stepper occupent la première ligne, la
+    // description passe en dessous sur toute la largeur, en bodyMedium.
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
         ) {
+            RoleEmojiBadge(emoji = emoji, color = color)
             Text(
                 text = label,
                 style = MaterialTheme.typography.titleMedium,
-                color = color
+                color = color,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 12.dp)
             )
+            FilledTonalIconButton(
+                onClick = { onChange(count - 1) },
+                enabled = count > min
+            ) {
+                Text("−", fontSize = 24.sp)
+            }
             Text(
-                text = description,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                text = count.toString(),
+                style = MaterialTheme.typography.titleMedium,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .padding(horizontal = 8.dp)
+                    .widthIn(min = 28.dp)
             )
-        }
-        FilledTonalIconButton(
-            onClick = { onChange(count - 1) },
-            enabled = count > min
-        ) {
-            Text("−", fontSize = 22.sp)
+            FilledTonalIconButton(
+                onClick = { onChange(count + 1) },
+                enabled = count < max
+            ) {
+                Text("+", fontSize = 24.sp)
+            }
         }
         Text(
-            text = count.toString(),
-            style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.padding(horizontal = 12.dp)
+            text = description,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 6.dp)
         )
-        FilledTonalIconButton(
-            onClick = { onChange(count + 1) },
-            enabled = count < max
-        ) {
-            Text("+", fontSize = 22.sp)
-        }
     }
 }
 
@@ -420,7 +428,7 @@ private fun RolesCard(
     UndercoverCard(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
             Text(
                 text = "Rôles",
@@ -429,7 +437,7 @@ private fun RolesCard(
             RoleStepper(
                 emoji = "🕵️",
                 label = "Undercover",
-                description = "Reçoit un mot proche du mot des civils.",
+                description = "Mot proche de celui des civils.",
                 color = UndercoverPalette.Undercover,
                 count = undercoverCount,
                 min = 1,
@@ -439,7 +447,7 @@ private fun RolesCard(
             RoleStepper(
                 emoji = "🤍",
                 label = "Mister White",
-                description = "N’a aucun mot. Éliminé, il peut deviner le mot des civils pour gagner ; sinon, il gagne en survivant.",
+                description = "Aucun mot : il gagne en devinant le mot des civils ou en survivant.",
                 color = UndercoverPalette.White,
                 count = whiteCount,
                 min = 0,
@@ -449,7 +457,7 @@ private fun RolesCard(
             RoleStepper(
                 emoji = "⚖️",
                 label = "Déesse de la Justice",
-                description = "En cas d’égalité des votes, elle désigne qui est éliminé — même si elle est éliminée.",
+                description = "En cas d’égalité, elle désigne l’éliminé — même éliminée.",
                 color = UndercoverPalette.Goddess,
                 count = goddessCount,
                 min = 0,
@@ -459,7 +467,7 @@ private fun RolesCard(
             RoleStepper(
                 emoji = "💕",
                 label = "Les Amoureux",
-                description = "Deux joueurs secrets liés, de n’importe quel camp : si l’un est éliminé, l’autre l’est aussi et leur lien est révélé.",
+                description = "Secrètement liés : si l’un est éliminé, l’autre l’est aussi.",
                 color = UndercoverPalette.Lovers,
                 count = loversCount,
                 min = 0,
@@ -469,7 +477,7 @@ private fun RolesCard(
             RoleStepper(
                 emoji = "🎭",
                 label = "Mr. Meme",
-                description = "Donne son indice en gestes ou mimiques uniquement, sans parler, tout en gardant son mot et son camp.",
+                description = "Indice en gestes uniquement, sans parler.",
                 color = UndercoverPalette.Meme,
                 count = memeCount,
                 min = 0,
@@ -479,7 +487,7 @@ private fun RolesCard(
             RoleStepper(
                 emoji = "🔥",
                 label = "La Vengeuse",
-                description = "Éliminée, elle désigne immédiatement un autre joueur, éliminé avec elle.",
+                description = "Éliminée, elle emporte un joueur avec elle.",
                 color = UndercoverPalette.Avenger,
                 count = vengeuseCount,
                 min = 0,
@@ -489,7 +497,7 @@ private fun RolesCard(
             RoleStepper(
                 emoji = "⚔️",
                 label = "Les Duelistes",
-                description = "Deux joueurs rivaux : à chaque vote où ils votent différemment, chacun gagne 1 point. À 3 points, qui a désigné son rival l’élimine ; égalité parfaite, le duel continue.",
+                description = "Rivaux secrets : votes différents = 1 point chacun ; à 3 points, l’un élimine l’autre.",
                 color = UndercoverPalette.Duelists,
                 count = duelistsCount,
                 min = 0,
@@ -499,7 +507,7 @@ private fun RolesCard(
             RoleStepper(
                 emoji = "👻",
                 label = "Le Fantôme",
-                description = "Éliminé, il conserve son droit de vote : son vote fantôme compte dans les résultats.",
+                description = "Éliminé, il vote encore et son vote compte.",
                 color = UndercoverPalette.Ghost,
                 count = ghostCount,
                 min = 0,

@@ -59,7 +59,23 @@ class UndercoverPaletteTest {
     @Test
     fun texteSecondaireEstLisibleSurFondNuit() {
         val ratio = contrastRatio(UndercoverPalette.OnNightVariant, UndercoverPalette.Night)
-        assertTrue("Contraste texte secondaire/fond insuffisant : $ratio", ratio >= 4.5)
+        assertTrue("Contraste texte secondaire/fond insuffisant : $ratio", ratio >= 7.0)
+    }
+
+    @Test
+    fun texteSecondaireEstLisibleSurLesCartes() {
+        val surCarte = contrastRatio(UndercoverPalette.OnNightVariant, UndercoverPalette.NightSurface)
+        assertTrue("Contraste texte secondaire/carte insuffisant : $surCarte", surCarte >= 7.0)
+        val surVariante = contrastRatio(UndercoverPalette.OnNightVariant, UndercoverPalette.NightSurfaceVariant)
+        assertTrue("Contraste texte secondaire/surface variante insuffisant : $surVariante", surVariante >= 4.5)
+    }
+
+    @Test
+    fun contourEstVisibleSurLesFondsNuit() {
+        val surFond = contrastRatio(UndercoverPalette.Outline, UndercoverPalette.Night)
+        assertTrue("Contour peu visible sur le fond nuit : $surFond", surFond >= 3.0)
+        val surCarte = contrastRatio(UndercoverPalette.Outline, UndercoverPalette.NightSurface)
+        assertTrue("Contour peu visible sur les cartes : $surCarte", surCarte >= 3.0)
     }
 
     @Test

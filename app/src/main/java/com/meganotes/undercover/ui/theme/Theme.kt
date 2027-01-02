@@ -22,7 +22,10 @@ object UndercoverPalette {
 
     // Textes
     val OnNight = Color(0xFFEFEAFB)             // texte principal
-    val OnNightVariant = Color(0xFFB7AAD6)      // texte secondaire
+    val OnNightVariant = Color(0xFFCFC3E8)      // texte secondaire (contraste renforcé)
+
+    // Contours des champs et boutons (lisibles sur fond nuit, ratio >= 3:1)
+    val Outline = Color(0xFF7A66A8)
 
     // Accent principal lavande
     val Lavender = Color(0xFFB79CED)
@@ -56,13 +59,17 @@ private val NightColorScheme = darkColorScheme(
     onSurface = UndercoverPalette.OnNight,
     surfaceVariant = UndercoverPalette.NightSurfaceVariant,
     onSurfaceVariant = UndercoverPalette.OnNightVariant,
-    outline = Color(0xFF4A3A6B),
+    outline = UndercoverPalette.Outline,
     error = Color(0xFFF2B8B5),
     onError = Color(0xFF601410)
 )
 
-/** Typographie lisible : titres affirmés, texte courant aéré, labels espacés. */
-private val NightTypography = Typography(
+/**
+ * Typographie lisible : titres affirmés, texte courant aéré, labels espacés.
+ * bodySmall, bodyMedium et labelMedium sont définis explicitement pour ne
+ * pas retomber sur les petits défauts Material3 (12.sp).
+ */
+internal val NightTypography = Typography(
     headlineMedium = TextStyle(
         fontWeight = FontWeight.Bold,
         fontSize = 28.sp,
@@ -95,6 +102,12 @@ private val NightTypography = Typography(
     ),
     bodyMedium = TextStyle(
         fontWeight = FontWeight.Normal,
+        fontSize = 15.sp,
+        lineHeight = 22.sp,
+        letterSpacing = 0.25.sp
+    ),
+    bodySmall = TextStyle(
+        fontWeight = FontWeight.Normal,
         fontSize = 14.sp,
         lineHeight = 20.sp,
         letterSpacing = 0.25.sp
@@ -104,6 +117,12 @@ private val NightTypography = Typography(
         fontSize = 14.sp,
         lineHeight = 20.sp,
         letterSpacing = 1.25.sp
+    ),
+    labelMedium = TextStyle(
+        fontWeight = FontWeight.Normal,
+        fontSize = 13.sp,
+        lineHeight = 18.sp,
+        letterSpacing = 0.5.sp
     )
 )
 
