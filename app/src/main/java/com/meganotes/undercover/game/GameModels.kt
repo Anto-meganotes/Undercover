@@ -10,7 +10,7 @@ import java.io.Serializable
  * BadParcelableException sur Android) puis invalidés au lieu d'être lus
  * silencieusement.
  */
-internal const val STATE_SERIAL_VERSION: Long = 7L
+internal const val STATE_SERIAL_VERSION: Long = 8L
 
 data class WordPair(
     val civilian: String,
@@ -68,6 +68,15 @@ data class Player(
      * adversaire (GameState.duelOpponentOf).
      */
     val isDuelist: Boolean = false,
+    /**
+     * Le Fantôme : éliminé, ce joueur conserve son droit de vote — son
+     * vote fantôme est compté dans les résultats (voir votingPlayerIds
+     * dans le moteur). Pouvoir confié à l'un des joueurs, quel que soit
+     * son camp (civil, Undercover ou Mister White) : il conserve son mot
+     * et son rôle. Une fois éliminé, il ne donne plus d'indice et ne peut
+     * plus être désigné par les votes.
+     */
+    val isGhost: Boolean = false,
     val eliminated: Boolean = false
 ) : Serializable {
     companion object {

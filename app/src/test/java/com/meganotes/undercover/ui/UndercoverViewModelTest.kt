@@ -3,6 +3,7 @@ package com.meganotes.undercover.ui
 import androidx.lifecycle.SavedStateHandle
 import com.meganotes.undercover.game.GamePhase
 import com.meganotes.undercover.game.GameState
+import com.meganotes.undercover.game.Player
 import com.meganotes.undercover.game.UndercoverGameEngine
 import kotlin.random.Random
 import org.junit.Assert.assertEquals
@@ -899,6 +900,163 @@ class UndercoverViewModelTest {
         viewModel.rematch(firstState)
 
         assertEquals(2, viewModel.gameState!!.players.count { it.isDuelist })
+    }
+
+    @Test
+    fun ghostCountIsCoercedBetweenZeroAndOne() {
+        viewModel.onGhostCountChange(5)
+        assertEquals(1, viewModel.setupUiState.ghostCount)
+
+        viewModel.onGhostCountChange(-1)
+        assertEquals(0, viewModel.setupUiState.ghostCount)
+    }
+
+    @Test
+    fun gameStartsWithGhostWhenEnabled() {
+        viewModel.onGhostCountChange(1)
+
+        viewModel.startGame()
+
+        assertEquals(1, viewModel.gameState!!.players.count { it.isGhost })
+    }
+
+    @Test
+    fun ghostCountIsPersistedAndRestored() {
+        viewModel.onGhostCountChange(1)
+
+        assertEquals(
+            1,
+            savedStateHandle.get<SetupUiState>(UndercoverViewModel.SETUP_STATE_KEY)?.ghostCount
+        )
+
+        val restored = UndercoverViewModel(
+            savedStateHandle,
+            UndercoverGameEngine(Random(1))
+        )
+        assertEquals(1, restored.setupUiState.ghostCount)
+    }
+
+    @Test
+    fun restoredSetupStateClampsGhostCount() {
+        savedStateHandle[UndercoverViewModel.SETUP_STATE_KEY] = SetupUiState(ghostCount = 7)
+
+        val restored = UndercoverViewModel(
+            savedStateHandle,
+            UndercoverGameEngine(Random(1))
+        )
+
+        assertEquals(1, restored.setupUiState.ghostCount)
+        // L'état borné est réécrit dans la sauvegarde pour rester synchronisé.
+        assertEquals(
+            restored.setupUiState,
+            savedStateHandle.get<SetupUiState>(UndercoverViewModel.SETUP_STATE_KEY)
+        )
+    }
+
+    @Test
+    fun rematchKeepsGhostEnabled() {
+        viewModel.onGhostCountChange(1)
+        viewModel.startGame()
+        val firstState = viewModel.gameState!!
+
+        viewModel.rematch(firstState)
+
+        assertEquals(1, viewModel.gameState!!.players.count { it.isGhost })
+    }
+
+    @Test
+    fun ghostVoteThroughViewModel() {
+        // Cherche une graine dont le Fantôme est civil, pour un déroulé
+        // déterministe : tour 1 il est éliminé, tour 2 il vote encore.
+        var ghost: Player? = null
+        for (seed in 1..5000) {
+            val handle = SavedStateHandle()
+            val candidate = UndercoverViewModel(handle, UndercoverGameEngine(Random(seed)))
+            candidate.addPlayer() // 5 joueurs.
+            candidate.onGhostCountChange(1)
+            candidate.startGame()
+            val drawn = candidate.gameState!!.players.single { it.isGhost }
+            if (!drawn.isUndercover && !drawn.isWhite) {
+                savedStateHandle = handle
+                viewModel = candidate
+                ghost = drawn
+                break
+            }
+        }
+        val ghostPlayer = ghost ?: error("Aucune graine ne donne un Fantôme civil")
+        val undercover = viewModel.gameState!!.players.single { it.isUndercover }
+        var state = viewModel.gameState!!
+
+        // Avance jusqu'au premier vote.
+        while (state.phase != GamePhase.VOTE) {
+            when (state.phase) {
+                GamePhase.WORD_HANDOFF -> viewModel.onRevealWord(state)
+                GamePhase.WORD_REVEAL -> viewModel.onWordHidden(state)
+                GamePhase.CLUE -> viewModel.onClueSubmitted(state)
+                GamePhase.VOTE_HANDOFF -> viewModel.onVotingStarted(state)
+                else -> error("Phase inattendue : ${state.phase}")
+            }
+            state = viewModel.gameState!!
+        }
+
+        // Tour 1 : tout le monde vote contre le Fantôme, qui vote pour
+        // l'Undercover.
+        while (state.phase == GamePhase.VOTE || state.phase == GamePhase.VOTE_HANDOFF) {
+            if (state.phase == GamePhase.VOTE_HANDOFF) {
+                viewModel.onVotingStarted(state)
+            } else {
+                val suspect = if (state.activePlayerId == ghostPlayer.id) {
+                    undercover
+                } else {
+                    ghostPlayer
+                }
+                viewModel.onVote(state, suspect.id)
+            }
+            state = viewModel.gameState!!
+        }
+        assertEquals(GamePhase.ROUND_RESULT, state.phase)
+        assertTrue(state.playerById(ghostPlayer.id).eliminated)
+
+        // Tour 2 : le Fantôme éliminé vote encore, et son vote compte.
+        viewModel.onNextRound(state)
+        state = viewModel.gameState!!
+        while (state.phase != GamePhase.VOTE) {
+            when (state.phase) {
+                GamePhase.CLUE -> viewModel.onClueSubmitted(state)
+                GamePhase.VOTE_HANDOFF -> viewModel.onVotingStarted(state)
+                else -> error("Phase inattendue : ${state.phase}")
+            }
+            state = viewModel.gameState!!
+        }
+        val civilians = state.activePlayers.filter { !it.isUndercover }
+        while (state.phase == GamePhase.VOTE || state.phase == GamePhase.VOTE_HANDOFF) {
+            if (state.phase == GamePhase.VOTE_HANDOFF) {
+                viewModel.onVotingStarted(state)
+            } else {
+                val suspect = when (state.activePlayerId) {
+                    undercover.id -> civilians[0]
+                    civilians[0].id -> undercover
+                    civilians[1].id -> civilians[0]
+                    civilians[2].id -> civilians[1]
+                    ghostPlayer.id -> civilians[1]
+                    else -> error("Votant inattendu : ${state.activePlayerId}")
+                }
+                viewModel.onVote(state, suspect.id)
+            }
+            state = viewModel.gameState!!
+        }
+
+        // Sans le vote fantôme, civilians[0] serait éliminé ; avec lui,
+        // égalité entre civilians[0] et civilians[1].
+        assertEquals(GamePhase.ROUND_RESULT, state.phase)
+        assertTrue(state.voteTie)
+        assertNull(state.eliminatedPlayerId)
+        assertEquals(5, state.votes.size)
+        assertEquals(civilians[1].id, state.votes[ghostPlayer.id])
+        assertEquals(
+            state,
+            savedStateHandle.get<GameState>(UndercoverViewModel.GAME_STATE_KEY)
+        )
     }
 
     private fun advanceToClue(): GameState {

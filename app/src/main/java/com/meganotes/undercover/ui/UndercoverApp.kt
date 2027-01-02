@@ -180,6 +180,7 @@ private fun SetupScreen(
                 memeCount = state.memeCount,
                 vengeuseCount = state.vengeuseCount,
                 duelistsCount = state.duelistsCount,
+                ghostCount = state.ghostCount,
                 playerCount = state.playerNames.size,
                 onUndercoverChange = viewModel::onUndercoverCountChange,
                 onWhiteChange = viewModel::onWhiteCountChange,
@@ -187,7 +188,8 @@ private fun SetupScreen(
                 onLoversChange = viewModel::onLoversCountChange,
                 onMemeChange = viewModel::onMemeCountChange,
                 onVengeuseChange = viewModel::onVengeuseCountChange,
-                onDuelistsChange = viewModel::onDuelistsCountChange
+                onDuelistsChange = viewModel::onDuelistsCountChange,
+                onGhostChange = viewModel::onGhostCountChange
             )
         }
         item {
@@ -367,6 +369,7 @@ private fun RolesCard(
     memeCount: Int,
     vengeuseCount: Int,
     duelistsCount: Int,
+    ghostCount: Int,
     playerCount: Int,
     onUndercoverChange: (Int) -> Unit,
     onWhiteChange: (Int) -> Unit,
@@ -374,7 +377,8 @@ private fun RolesCard(
     onLoversChange: (Int) -> Unit,
     onMemeChange: (Int) -> Unit,
     onVengeuseChange: (Int) -> Unit,
-    onDuelistsChange: (Int) -> Unit
+    onDuelistsChange: (Int) -> Unit,
+    onGhostChange: (Int) -> Unit
 ) {
     val maxSpecial = (playerCount - 1).coerceAtLeast(1)
     val maxWhite = (maxSpecial - undercoverCount).coerceAtLeast(0)
@@ -449,6 +453,15 @@ private fun RolesCard(
                 min = 0,
                 max = if (playerCount >= UndercoverGameEngine.MIN_PLAYERS_FOR_DUELISTS) 1 else 0,
                 onChange = onDuelistsChange
+            )
+            RoleStepper(
+                emoji = "👻",
+                label = "Le Fantôme",
+                description = "Éliminé, il conserve son droit de vote : son vote fantôme compte dans les résultats.",
+                count = ghostCount,
+                min = 0,
+                max = 1,
+                onChange = onGhostChange
             )
             Text(
                 text = "${playerCount - undercoverCount - whiteCount} civils • au moins 1 civil requis" +
@@ -538,14 +551,24 @@ private fun GameScreen(
             onClueSubmitted = { viewModel.onClueSubmitted(state) },
             modifier = modifier
         )
-        GamePhase.VOTE_HANDOFF -> HandoffScreen(
-            emoji = "🗳️",
-            title = "Vote secret",
-            description = "Passe l’appareil à ${state.activePlayer.name}. Chacun vote sans montrer son choix.",
-            buttonLabel = "Choisir un suspect",
-            onContinue = { viewModel.onVotingStarted(state) },
-            modifier = modifier
-        )
+        GamePhase.VOTE_HANDOFF -> {
+            val voter = state.activePlayer
+            // Règle du Fantôme : le Fantôme éliminé vote encore.
+            val isGhostVote = voter.eliminated && voter.isGhost
+            HandoffScreen(
+                emoji = if (isGhostVote) "👻" else "🗳️",
+                title = "Vote secret",
+                description = if (isGhostVote) {
+                    "Passe l’appareil à ${voter.name}, le Fantôme : bien qu’éliminé, " +
+                        "il conserve son droit de vote et son vote comptera dans les résultats."
+                } else {
+                    "Passe l’appareil à ${voter.name}. Chacun vote sans montrer son choix."
+                },
+                buttonLabel = "Choisir un suspect",
+                onContinue = { viewModel.onVotingStarted(state) },
+                modifier = modifier
+            )
+        }
         GamePhase.VOTE -> VoteScreen(
             state = state,
             onVote = { suspectId -> viewModel.onVote(state, suspectId) },
@@ -745,6 +768,17 @@ private fun WordRevealScreen(
                 modifier = Modifier.padding(bottom = 20.dp)
             )
         }
+        if (player.isGhost) {
+            Text(
+                text = "👻 Tu es le Fantôme : si tu es éliminé, tu conserves ton droit de vote. " +
+                    "Ton vote fantôme comptera dans les résultats, mais tu ne donneras plus d’indice " +
+                    "et on ne pourra plus voter pour toi.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.primary,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(bottom = 20.dp)
+            )
+        }
         PrimaryButton(label = "J’ai mémorisé mon mot", onClick = onWordHidden)
     }
 }
@@ -822,6 +856,14 @@ private fun VoteScreen(
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center
         )
+        if (state.activePlayer.eliminated && state.activePlayer.isGhost) {
+            Text(
+                text = "👻 Vote fantôme : bien qu’éliminé, ton vote compte dans les résultats.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.primary,
+                textAlign = TextAlign.Center
+            )
+        }
         Text(
             text = "Sélectionne un joueur puis confirme ton vote.",
             style = MaterialTheme.typography.bodyMedium,
@@ -1298,7 +1340,8 @@ private fun GameOverScreen(
                                     (if (player.isLover) " 💕" else "") +
                                     (if (player.isMeme) " 🎭" else "") +
                                     (if (player.isAvenger) " 🔥" else "") +
-                                    (if (player.isDuelist) " ⚔️" else ""),
+                                    (if (player.isDuelist) " ⚔️" else "") +
+                                    (if (player.isGhost) " 👻" else ""),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = if (player.isUndercover) {
                                     MaterialTheme.colorScheme.primary

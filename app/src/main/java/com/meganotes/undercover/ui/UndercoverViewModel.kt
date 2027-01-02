@@ -21,6 +21,7 @@ data class SetupUiState(
     val memeCount: Int = UndercoverGameEngine.DEFAULT_MEME_COUNT,
     val vengeuseCount: Int = UndercoverGameEngine.DEFAULT_VENGEANCE_COUNT,
     val duelistsCount: Int = UndercoverGameEngine.DEFAULT_DUELISTS_COUNT,
+    val ghostCount: Int = UndercoverGameEngine.DEFAULT_GHOST_COUNT,
     val errorMessage: String? = null
 ) : Serializable {
     companion object {
@@ -152,6 +153,15 @@ class UndercoverViewModel(
         }
     }
 
+    fun onGhostCountChange(count: Int) {
+        updateSetup { current ->
+            current.copy(
+                ghostCount = count.coerceIn(0, 1),
+                errorMessage = null
+            )
+        }
+    }
+
     fun toggleTheme(themeId: String) {
         updateSetup { current ->
             val selectedThemes = current.selectedThemeIds.toMutableSet()
@@ -250,7 +260,8 @@ class UndercoverViewModel(
                 loversCount = setupUiState.loversCount,
                 memeCount = setupUiState.memeCount,
                 vengeanceCount = setupUiState.vengeuseCount,
-                duelistsCount = setupUiState.duelistsCount
+                duelistsCount = setupUiState.duelistsCount,
+                ghostCount = setupUiState.ghostCount
             )
             gameState = newGame
             savedStateHandle[GAME_STATE_KEY] = newGame
@@ -329,13 +340,15 @@ class UndercoverViewModel(
         val clampedMeme = memeCount.coerceIn(0, 1)
         val clampedVengeuse = vengeuseCount.coerceIn(0, maxVengeuseCount(playerNames.size))
         val clampedDuelists = duelistsCount.coerceIn(0, maxDuelistsCount(playerNames.size))
+        val clampedGhost = ghostCount.coerceIn(0, 1)
         return if (clampedUndercover == undercoverCount &&
             clampedWhite == whiteCount &&
             clampedGoddess == goddessCount &&
             clampedLovers == loversCount &&
             clampedMeme == memeCount &&
             clampedVengeuse == vengeuseCount &&
-            clampedDuelists == duelistsCount
+            clampedDuelists == duelistsCount &&
+            clampedGhost == ghostCount
         ) {
             this
         } else {
@@ -346,7 +359,8 @@ class UndercoverViewModel(
                 loversCount = clampedLovers,
                 memeCount = clampedMeme,
                 vengeuseCount = clampedVengeuse,
-                duelistsCount = clampedDuelists
+                duelistsCount = clampedDuelists,
+                ghostCount = clampedGhost
             )
         }
     }

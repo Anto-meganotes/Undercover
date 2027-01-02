@@ -2621,6 +2621,238 @@ class UndercoverGameEngineTest {
         error("Aucune graine ne satisfait le prédicat")
     }
 
+    @Test
+    fun startAssignsGhostWhenEnabled() {
+        val state = engine().start(
+            names.take(6),
+            listOf(themes.first()),
+            ghostCount = 1
+        )
+
+        assertEquals(1, state.players.count { it.isGhost })
+        // Le Fantôme conserve le mot et le camp de son rôle.
+        val ghost = state.players.single { it.isGhost }
+        val expectedWord = when {
+            ghost.isUndercover -> state.pair.undercover
+            ghost.isWhite -> UndercoverGameEngine.WHITE_WORD
+            else -> state.pair.civilian
+        }
+        assertEquals(expectedWord, ghost.word)
+    }
+
+    @Test
+    fun startWithoutGhostAssignsNone() {
+        val state = engine().start(names.take(6), listOf(themes.first()))
+
+        assertEquals(0, state.players.count { it.isGhost })
+    }
+
+    @Test
+    fun startRejectsInvalidGhostCount() {
+        val gameEngine = engine()
+
+        assertThrows(IllegalArgumentException::class.java) {
+            gameEngine.start(names.take(6), listOf(themes.first()), ghostCount = -1)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            gameEngine.start(names.take(6), listOf(themes.first()), ghostCount = 2)
+        }
+    }
+
+    @Test
+    fun ghostCanComeFromAnyTeam() {
+        // Sur plusieurs graines, le tirage doit parfois désigner un
+        // Undercover, parfois un Mister White, parfois un civil : le rôle
+        // ne dépend pas du camp.
+        var seenUndercoverGhost = false
+        var seenWhiteGhost = false
+        var seenCivilianGhost = false
+        for (seed in 1..200) {
+            val state = UndercoverGameEngine(Random(seed)).start(
+                names.take(6),
+                listOf(themes.first()),
+                undercoverCount = 1,
+                whiteCount = 1,
+                ghostCount = 1
+            )
+            val ghost = state.players.single { it.isGhost }
+            if (ghost.isUndercover) seenUndercoverGhost = true
+            if (ghost.isWhite) seenWhiteGhost = true
+            if (!ghost.isUndercover && !ghost.isWhite) seenCivilianGhost = true
+        }
+        assertTrue(seenUndercoverGhost)
+        assertTrue(seenWhiteGhost)
+        assertTrue(seenCivilianGhost)
+    }
+
+    @Test
+    fun eliminatedGhostKeepsVotingRight() {
+        // 5 joueurs, 1 Undercover, un Fantôme civil. Tour 1 : le vote
+        // élimine le Fantôme. Tour 2 : il ne donne pas d'indice mais vote
+        // quand même, et son vote fantôme est compté dans les résultats :
+        // il crée une égalité qui n'existerait pas sans lui.
+        val (gameEngine, initial) = startWithGhost(playerCount = 5) { state ->
+            val ghost = state.players.single { it.isGhost }
+            !ghost.isUndercover && !ghost.isWhite
+        }
+        val ghost = initial.players.single { it.isGhost }
+        val undercover = initial.players.single { it.isUndercover }
+
+        // Tour 1 : tout le monde vote contre le Fantôme, qui vote pour
+        // l'Undercover.
+        val voteState1 = reachVote(gameEngine, initial)
+        val round1 = castVotes(gameEngine, voteState1) { currentState, voter ->
+            if (voter.id == ghost.id) {
+                currentState.playerById(undercover.id)
+            } else {
+                currentState.playerById(ghost.id)
+            }
+        }
+        assertEquals(GamePhase.ROUND_RESULT, round1.phase)
+        assertEquals(ghost.id, round1.eliminatedPlayerId)
+        assertTrue(round1.playerById(ghost.id).eliminated)
+
+        // Tour 2 : la rotation des indices ignore le Fantôme éliminé...
+        var state = gameEngine.nextRound(round1)
+        val cluePlayerIds = mutableListOf<Int>()
+        while (state.phase != GamePhase.VOTE) {
+            when (state.phase) {
+                GamePhase.CLUE -> {
+                    cluePlayerIds += state.activePlayerId
+                    state = gameEngine.clueSubmitted(state)
+                }
+                GamePhase.VOTE_HANDOFF -> state = gameEngine.votingStarted(state)
+                else -> error("Phase inattendue : ${state.phase}")
+            }
+        }
+        assertEquals(4, cluePlayerIds.size)
+        assertFalse(ghost.id in cluePlayerIds)
+
+        // ... mais pas celle des votes. Le Fantôme éliminé ne peut pas
+        // être désigné comme suspect.
+        assertThrows(IllegalArgumentException::class.java) {
+            gameEngine.vote(state, ghost.id)
+        }
+
+        // Les 4 actifs et le Fantôme votent. Sans le vote fantôme,
+        // civilians[0] serait éliminé (2 voix contre 1) ; avec lui,
+        // civilians[0] et civilians[1] finissent à égalité.
+        val civilians = state.activePlayers.filter { !it.isUndercover }
+        val result = castVotes(gameEngine, state) { currentState, voter ->
+            when (voter.id) {
+                undercover.id -> currentState.playerById(civilians[0].id)
+                civilians[0].id -> currentState.playerById(undercover.id)
+                civilians[1].id -> currentState.playerById(civilians[0].id)
+                civilians[2].id -> currentState.playerById(civilians[1].id)
+                ghost.id -> currentState.playerById(civilians[1].id)
+                else -> error("Votant inattendu : ${voter.id}")
+            }
+        }
+
+        assertEquals(GamePhase.ROUND_RESULT, result.phase)
+        assertTrue(result.voteTie)
+        assertNull(result.eliminatedPlayerId)
+        // 5 votants : les 4 actifs plus le Fantôme éliminé.
+        assertEquals(5, result.votes.size)
+        assertEquals(civilians[1].id, result.votes[ghost.id])
+        assertEquals(
+            setOf(civilians[0].id, civilians[1].id),
+            result.tieCandidates.map { it.id }.toSet()
+        )
+        assertTrue(result.playerById(ghost.id).eliminated)
+    }
+
+    @Test
+    fun eliminatedNonGhostDoesNotVoteButGhostStillVotes() {
+        // 6 joueurs, 1 Undercover, un Fantôme civil. Tour 1 : un civil
+        // normal est éliminé. Tour 2 : le Fantôme est éliminé. Tour 3 : le
+        // Fantôme vote encore, pas le civil éliminé — et son vote fantôme
+        // est décisif : sans lui, égalité ; avec lui, civilians[0] est
+        // éliminé.
+        val (gameEngine, initial) = startWithGhost(playerCount = 6) { state ->
+            val ghost = state.players.single { it.isGhost }
+            !ghost.isUndercover && !ghost.isWhite
+        }
+        val ghost = initial.players.single { it.isGhost }
+        val undercover = initial.players.single { it.isUndercover }
+
+        // Tour 1 : tout le monde vote contre un civil normal (pas le
+        // Fantôme), qui vote pour l'Undercover.
+        val voteState1 = reachVote(gameEngine, initial)
+        val firstTarget = voteState1.players.first {
+            !it.isUndercover && !it.isWhite && it.id != ghost.id
+        }
+        val round1 = castVotes(gameEngine, voteState1) { currentState, voter ->
+            if (voter.id == firstTarget.id) {
+                currentState.playerById(undercover.id)
+            } else {
+                currentState.playerById(firstTarget.id)
+            }
+        }
+        assertEquals(GamePhase.ROUND_RESULT, round1.phase)
+        assertEquals(firstTarget.id, round1.eliminatedPlayerId)
+
+        // Tour 2 : tout le monde vote contre le Fantôme, qui vote pour
+        // l'Undercover.
+        val voteState2 = reachVote(gameEngine, gameEngine.nextRound(round1))
+        val round2 = castVotes(gameEngine, voteState2) { currentState, voter ->
+            if (voter.id == ghost.id) {
+                currentState.playerById(undercover.id)
+            } else {
+                currentState.playerById(ghost.id)
+            }
+        }
+        assertEquals(GamePhase.ROUND_RESULT, round2.phase)
+        assertEquals(ghost.id, round2.eliminatedPlayerId)
+        assertTrue(round2.playerById(ghost.id).eliminated)
+
+        // Tour 3 : les 4 actifs et le Fantôme votent ; le civil éliminé au
+        // tour 1 ne vote pas.
+        val voteState3 = reachVote(gameEngine, gameEngine.nextRound(round2))
+        val civilians = voteState3.activePlayers.filter { !it.isUndercover }
+        val result = castVotes(gameEngine, voteState3) { currentState, voter ->
+            when (voter.id) {
+                undercover.id -> currentState.playerById(civilians[0].id)
+                civilians[0].id -> currentState.playerById(civilians[1].id)
+                civilians[1].id -> currentState.playerById(civilians[0].id)
+                civilians[2].id -> currentState.playerById(civilians[1].id)
+                ghost.id -> currentState.playerById(civilians[0].id)
+                else -> error("Votant inattendu : ${voter.id}")
+            }
+        }
+
+        assertEquals(GamePhase.ROUND_RESULT, result.phase)
+        assertFalse(result.voteTie)
+        assertEquals(civilians[0].id, result.eliminatedPlayerId)
+        assertEquals(5, result.votes.size)
+        assertEquals(civilians[0].id, result.votes[ghost.id])
+        assertFalse(result.votes.containsKey(firstTarget.id))
+    }
+
+    /**
+     * Cherche une graine dont le tirage du Fantôme satisfait le prédicat,
+     * pour tester des configurations de camps précis sans les figer.
+     */
+    private fun startWithGhost(
+        playerCount: Int = 6,
+        undercoverCount: Int = 1,
+        whiteCount: Int = 0,
+        predicate: (GameState) -> Boolean
+    ): Pair<UndercoverGameEngine, GameState> {
+        for (seed in 1..5000) {
+            val gameEngine = UndercoverGameEngine(Random(seed))
+            val state = gameEngine.start(
+                names.take(playerCount),
+                listOf(themes.first()),
+                undercoverCount = undercoverCount,
+                whiteCount = whiteCount,
+                ghostCount = 1
+            )
+            if (predicate(state)) return gameEngine to state
+        }
+        error("Aucune graine ne satisfait le prédicat")
+    }
+
     /**
      * Cherche une graine dont le tirage de la Vengeuse satisfait le
      * prédicat, pour tester des configurations de camps précis sans les
