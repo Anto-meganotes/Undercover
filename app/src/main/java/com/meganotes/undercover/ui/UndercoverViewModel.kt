@@ -6,7 +6,9 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import com.meganotes.undercover.data.WordRepository
+import com.meganotes.undercover.game.GamePhase
 import com.meganotes.undercover.game.GameState
+import com.meganotes.undercover.game.Player
 import com.meganotes.undercover.game.STATE_SERIAL_VERSION
 import com.meganotes.undercover.game.UndercoverGameEngine
 import java.io.Serializable
@@ -51,6 +53,15 @@ class UndercoverViewModel(
         private set
 
     var gameState: GameState? by mutableStateOf(restoreGameState())
+        private set
+
+    /**
+     * Tant que l'annonce de début de partie n'a pas été confirmée, l'UI
+     * affiche l'écran d'annonce (effectif et répartition des rôles) au lieu
+     * du jeu. Persisté pour reprendre sur le bon écran après une mort du
+     * processus ; posé à chaque création de partie (y compris revanche).
+     */
+    var announcementPending: Boolean by mutableStateOf(restoreAnnouncementPending())
         private set
 
     fun onPlayerNameChange(index: Int, name: String) {
@@ -203,19 +214,90 @@ class UndercoverViewModel(
         startNewGame(previousState = null)
     }
 
+    /** Clôt l'écran d'annonce de début de partie et ouvre les inscriptions. */
+    fun onAnnouncementConfirmed() {
+        updateAnnouncementPending(false)
+    }
+
+    /**
+     * Inscription individuelle (phase WORD_HANDOFF uniquement) : le joueur
+     * actif saisit son pseudo. La saisie brute est conservée dans l'état,
+     * persistée à chaque frappe comme les noms de l'écran de configuration ;
+     * la validation (registrationNameError) conditionne la révélation et le
+     * nom est nettoyé (trim) au moment de la révélation (onRevealWord).
+     */
+    fun onRegistrationNameChange(name: String) {
+        val current = gameState ?: return
+        if (current.phase != GamePhase.WORD_HANDOFF) return
+        val activeId = current.activePlayerId
+        val truncated = name.take(UndercoverGameEngine.MAX_PLAYER_NAME_LENGTH)
+        updateGame(current) { state ->
+            state.copy(
+                players = state.players.map { player ->
+                    if (player.id == activeId) player.copy(name = truncated) else player
+                }
+            )
+        }
+    }
+
+    /**
+     * Photo de profil du joueur actif pendant son inscription : seule l'URI
+     * (fichier du stockage privé de l'app) est persistée, jamais le bitmap.
+     * null retire la photo. Hors phase WORD_HANDOFF, l'action est ignorée.
+     */
+    fun onPlayerPhotoChange(photoUri: String?) {
+        val current = gameState ?: return
+        if (current.phase != GamePhase.WORD_HANDOFF) return
+        val activeId = current.activePlayerId
+        updateGame(current) { state ->
+            state.copy(
+                players = state.players.map { player ->
+                    if (player.id == activeId) player.copy(photoUri = photoUri) else player
+                }
+            )
+        }
+    }
+
     fun rematch(expectedState: GameState) {
         if (gameState !== expectedState) return
         startNewGame(previousState = expectedState)
     }
 
     fun editGame() {
+        val current = gameState
         gameState = null
         savedStateHandle.remove<GameState>(GAME_STATE_KEY)
-        updateSetup { current -> current.copy(errorMessage = null) }
+        updateAnnouncementPending(false)
+        updateSetup { setup ->
+            // Les pseudos saisis pendant l'inscription vivent dans la partie :
+            // on les reporte dans l'écran de configuration pour honorer
+            // « les noms et les thèmes seront conservés ».
+            val names = current?.players?.map { it.name }
+            if (names == null) {
+                setup.copy(errorMessage = null)
+            } else {
+                setup.copy(playerNames = names, errorMessage = null)
+            }
+        }
     }
 
-    fun onRevealWord(expectedState: GameState) =
-        updateGame(expectedState) { engine.revealWord(it) }
+    fun onRevealWord(expectedState: GameState) {
+        // Garde-fou côté ViewModel en plus du bouton désactivé dans l'UI :
+        // tant que le pseudo du joueur actif est invalide (vide ou déjà
+        // porté), la révélation n'a pas lieu. Le nom est nettoyé (trim) à
+        // la révélation. Hors WORD_HANDOFF, registrationNameError est null
+        // et le moteur reste seul juge (transitions idempotentes).
+        if (registrationNameError(expectedState) != null) return
+        val activeId = expectedState.activePlayerId
+        updateGame(expectedState) { state ->
+            val cleaned = state.copy(
+                players = state.players.map { player ->
+                    if (player.id == activeId) player.copy(name = player.name.trim()) else player
+                }
+            )
+            engine.revealWord(cleaned)
+        }
+    }
 
     fun onWordHidden(expectedState: GameState) =
         updateGame(expectedState) { engine.wordHidden(it) }
@@ -269,10 +351,16 @@ class UndercoverViewModel(
     }
 
     private fun startNewGame(previousState: GameState?) {
-        val names = setupUiState.playerNames.map { it.trim() }
+        // En revanche, les pseudos saisis pendant l'inscription vivent dans
+        // la partie (gameState) et non dans l'écran de configuration : on
+        // repart des noms de la partie précédente. Les photos de profil sont
+        // reportées sur les nouveaux joueurs (mêmes identifiants, le moteur
+        // ne les connaît pas).
+        val names = previousState?.players?.map { it.name }
+            ?: setupUiState.playerNames.map { it.trim() }
         val themes = WordRepository.themes.filter { it.id in setupUiState.selectedThemeIds }
         try {
-            val newGame = engine.start(
+            val started = engine.start(
                 names,
                 themes,
                 previousState,
@@ -285,8 +373,24 @@ class UndercoverViewModel(
                 duelistsCount = setupUiState.duelistsCount,
                 ghostCount = setupUiState.ghostCount
             )
+            val newGame = if (previousState == null) {
+                started
+            } else {
+                // Lookup tolérant : en revanche l'effectif est identique,
+                // mais on ne présume pas de l'invariant pour le report.
+                started.copy(
+                    players = started.players.map { player ->
+                        player.copy(
+                            photoUri = previousState.players
+                                .firstOrNull { it.id == player.id }
+                                ?.photoUri
+                        )
+                    }
+                )
+            }
             gameState = newGame
             savedStateHandle[GAME_STATE_KEY] = newGame
+            updateAnnouncementPending(true)
             updateSetup { current ->
                 current.copy(
                     playerNames = names,
@@ -353,6 +457,30 @@ class UndercoverViewModel(
             null
         }
 
+    private fun updateAnnouncementPending(pending: Boolean) {
+        announcementPending = pending
+        savedStateHandle[ANNOUNCEMENT_PENDING_KEY] = pending
+    }
+
+    /** Même politique d'invalidation explicite que les autres clés. */
+    private fun restoreAnnouncementPending(): Boolean =
+        try {
+            val pending = savedStateHandle.get<Boolean>(ANNOUNCEMENT_PENDING_KEY) ?: false
+            // Cohérence : sans partie restaurée (sauvegarde invalidée ou
+            // aucune partie), l'annonce ne doit pas rester pendante. Lu après
+            // l'initialisation de gameState (ordre de déclaration des
+            // propriétés de la classe).
+            if (pending && gameState == null) {
+                savedStateHandle.remove<Any?>(ANNOUNCEMENT_PENDING_KEY)
+                false
+            } else {
+                pending
+            }
+        } catch (error: Exception) {
+            savedStateHandle.remove<Any?>(ANNOUNCEMENT_PENDING_KEY)
+            false
+        }
+
     private fun SetupUiState.withClampedRoles(): SetupUiState {
         val maxRoles = maxSpecialRoles(playerNames.size)
         val clampedUndercover = undercoverCount.coerceIn(1, maxRoles)
@@ -412,8 +540,49 @@ class UndercoverViewModel(
     companion object {
         internal const val GAME_STATE_KEY = "undercover_game_state"
         internal const val SETUP_STATE_KEY = "undercover_setup_state"
+        internal const val ANNOUNCEMENT_PENDING_KEY = "undercover_announcement_pending"
 
         /** Fenêtre anti double action, supérieure au double-tap système (300 ms). */
         internal const val DOUBLE_ACTION_WINDOW_MS = 500L
     }
+}
+
+/**
+ * Erreur de validation du pseudo saisi pendant l'inscription individuelle
+ * (phase WORD_HANDOFF) : null quand le joueur actif peut révéler son mot.
+ * Hors inscription, null (aucune contrainte). La comparaison ignore la
+ * casse et les espaces extrêmes, comme le moteur à la création de partie.
+ */
+internal fun registrationNameError(state: GameState): String? {
+    if (state.phase != GamePhase.WORD_HANDOFF) return null
+    val active = state.activePlayer
+    val name = active.name.trim()
+    if (name.isEmpty()) return "Saisis ton pseudo pour continuer."
+    val taken = state.players.any { player ->
+        player.id != active.id && player.name.trim().lowercase() == name.lowercase()
+    }
+    if (taken) return "Ce pseudo est déjà porté par un autre joueur."
+    return null
+}
+
+/**
+ * Récapitulatif public de la répartition des rôles pour l'écran d'annonce
+ * (ex. « 6 joueurs : 1 Undercover, 1 Mister White, 4 civils »). Seuls les
+ * camps sont annoncés : les rôles secrets (Déesse, Amoureux…) ne sont
+ * révélés qu'au moment prévu par les règles. Les camps à zéro sont omis.
+ */
+internal fun roleDistributionText(players: List<Player>): String {
+    val undercovers = players.count { it.isUndercover }
+    val whites = players.count { it.isWhite }
+    val civilians = players.size - undercovers - whites
+    val parts = buildList {
+        if (undercovers > 0) {
+            add("$undercovers Undercover${if (undercovers > 1) "s" else ""}")
+        }
+        if (whites > 0) {
+            add("$whites Mister White${if (whites > 1) "s" else ""}")
+        }
+        add("$civilians civil${if (civilians > 1) "s" else ""}")
+    }
+    return "${players.size} joueurs : ${parts.joinToString(", ")}"
 }

@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -109,6 +110,12 @@ fun UndercoverApp(viewModel: UndercoverViewModel) {
             SetupScreen(
                 state = viewModel.setupUiState,
                 viewModel = viewModel,
+                modifier = Modifier.padding(16.dp)
+            )
+        } else if (viewModel.announcementPending) {
+            AnnouncementScreen(
+                state = game,
+                onContinue = viewModel::onAnnouncementConfirmed,
                 modifier = Modifier.padding(16.dp)
             )
         } else {
@@ -564,12 +571,13 @@ private fun GameScreen(
     modifier: Modifier = Modifier
 ) {
     when (state.phase) {
-        GamePhase.WORD_HANDOFF -> HandoffScreen(
-            emoji = "🤫",
-            title = "À toi, ${state.activePlayer.name}",
-            description = "Passe l’appareil à ce joueur. Les autres ne doivent pas regarder l’écran.",
-            buttonLabel = "Voir mon mot",
-            onContinue = { viewModel.onRevealWord(state) },
+        // Inscription individuelle : chaque joueur, à son tour, saisit son
+        // pseudo et sa photo de profil avant de révéler son mot en privé.
+        // WORD_HANDOFF n'existe que pendant la distribution initiale des
+        // mots : cet écran remplace l'ancien écran de passage de relais.
+        GamePhase.WORD_HANDOFF -> RegistrationScreen(
+            state = state,
+            viewModel = viewModel,
             modifier = modifier
         )
         GamePhase.WORD_REVEAL -> WordRevealScreen(
@@ -678,6 +686,103 @@ private fun GameScreen(
             onRematch = { viewModel.rematch(state) },
             onEditGame = viewModel::editGame,
             modifier = modifier
+        )
+    }
+}
+
+@Composable
+private fun AnnouncementScreen(
+    state: GameState,
+    onContinue: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    CenteredGameContent(modifier = modifier) {
+        Text(text = "🎭", fontSize = 64.sp)
+        Spacer(modifier = Modifier.height(16.dp))
+        Text(
+            text = "La partie commence !",
+            style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        // Récapitulatif public : effectif et répartition des camps uniquement
+        // (les rôles secrets ne sont révélés qu'au moment prévu par les règles).
+        Text(
+            text = roleDistributionText(state.players),
+            style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.primary,
+            textAlign = TextAlign.Center
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        Text(
+            text = "Chacun s’inscrit à son tour — pseudo et photo de profil — " +
+                "puis découvre son mot en privé. Passez-vous l’appareil.",
+            style = MaterialTheme.typography.bodyLarge,
+            textAlign = TextAlign.Center,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.height(28.dp))
+        PrimaryButton(label = "C’est parti", onClick = onContinue)
+    }
+}
+
+@Composable
+private fun RegistrationScreen(
+    state: GameState,
+    viewModel: UndercoverViewModel,
+    modifier: Modifier = Modifier
+) {
+    val player = state.activePlayer
+    val position = state.players.indexOfFirst { it.id == player.id } + 1
+    val nameError = registrationNameError(state)
+    CenteredGameContent(modifier = modifier) {
+        Text(
+            text = "INSCRIPTION",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary
+        )
+        Text(
+            text = "Joueur $position/${state.players.size} — au tour de ${player.name}",
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(vertical = 12.dp)
+        )
+        ProfilePhotoPicker(
+            photoUri = player.photoUri,
+            playerName = player.name,
+            onPhotoChosen = viewModel::onPlayerPhotoChange,
+            modifier = Modifier.padding(bottom = 16.dp)
+        )
+        OutlinedTextField(
+            value = player.name,
+            onValueChange = viewModel::onRegistrationNameChange,
+            label = { Text("Ton pseudo") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        if (nameError != null) {
+            Text(
+                text = nameError,
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodyMedium,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = 8.dp)
+            )
+        }
+        Text(
+            text = "Prends l’appareil en main : les autres ne doivent pas regarder l’écran. " +
+                "Choisis ton pseudo et ta photo, puis découvre ton mot en privé.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(vertical = 16.dp)
+        )
+        PrimaryButton(
+            label = "Voir mon mot",
+            onClick = { viewModel.onRevealWord(state) },
+            enabled = nameError == null
         )
     }
 }
@@ -973,6 +1078,13 @@ private fun VoteScreen(
                         selected = selected,
                         onClick = { selectedId = player.id }
                     )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    PlayerAvatar(
+                        photoUri = player.photoUri,
+                        playerName = player.name,
+                        size = 40.dp
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = player.name,
                         style = MaterialTheme.typography.titleMedium,
@@ -1039,6 +1151,13 @@ private fun GoddessVerdictScreen(
                         selected = selected,
                         onClick = { selectedId = player.id }
                     )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    PlayerAvatar(
+                        photoUri = player.photoUri,
+                        playerName = player.name,
+                        size = 40.dp
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = player.name,
                         style = MaterialTheme.typography.titleMedium,
@@ -1108,6 +1227,13 @@ private fun AvengerVengeanceScreen(
                         selected = selected,
                         onClick = { selectedId = player.id }
                     )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    PlayerAvatar(
+                        photoUri = player.photoUri,
+                        playerName = player.name,
+                        size = 40.dp
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = player.name,
                         style = MaterialTheme.typography.titleMedium,
@@ -1401,6 +1527,12 @@ private fun GameOverScreen(
             ) {
                 state.players.forEach { player ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        PlayerAvatar(
+                            photoUri = player.photoUri,
+                            playerName = player.name,
+                            size = 40.dp
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
                         Text(
                             text = player.name,
                             style = MaterialTheme.typography.bodyLarge,
@@ -1473,7 +1605,13 @@ private fun VoteSummary(state: GameState) {
             ) {
                 rankedPlayers.forEach { player ->
                     val count = counts.getValue(player.id)
-                    Row {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        PlayerAvatar(
+                            photoUri = player.photoUri,
+                            playerName = player.name,
+                            size = 32.dp
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = player.name,
                             modifier = Modifier.weight(1f)
