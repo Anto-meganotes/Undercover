@@ -10,7 +10,7 @@ import java.io.Serializable
  * BadParcelableException sur Android) puis invalidés au lieu d'être lus
  * silencieusement.
  */
-internal const val STATE_SERIAL_VERSION: Long = 8L
+internal const val STATE_SERIAL_VERSION: Long = 9L
 
 data class WordPair(
     val civilian: String,
@@ -137,7 +137,9 @@ data class GameState(
      * rôle n'est pas en jeu. Chaque duelliste démarre à 1 point ; à chaque
      * tour de vote où les deux duellistes encore en jeu votent pour des
      * suspects différents, chacun gagne 1 point. Conservés d'une manche à
-     * l'autre : le premier à 3 points élimine son adversaire.
+     * l'autre : le premier à 3 points élimine son adversaire. L'affichage
+     * du score sur l'écran de résultat est conditionné par
+     * duelScoredThisRound (manche courante uniquement).
      */
     val duelPoints: Map<Int, Int> = emptyMap(),
     /**
@@ -146,6 +148,15 @@ data class GameState(
      * résultat. Réinitialisé à chaque nouvelle manche.
      */
     val duelLoserId: Int? = null,
+    /**
+     * Indique si les Duelistes ont marqué des points pendant la manche
+     * courante (règle des Duelistes) : l'écran de résultat de manche
+     * n'affiche le score du duel que sur les manches où il a été marqué,
+     * sans le persister d'une manche à l'autre dans l'affichage — ni après
+     * la fin du duel. Posé par scoreDuel quand des points sont attribués,
+     * réinitialisé à chaque nouvelle manche (nextRound).
+     */
+    val duelScoredThisRound: Boolean = false,
     val voteTie: Boolean = false,
     val winner: Winner? = null,
     val finalGuess: String? = null

@@ -2226,6 +2226,128 @@ class UndercoverGameEngineTest {
     }
 
     @Test
+    fun duelistsVotingDifferentlyMarkTheRoundAsScored() {
+        // Le drapeau d'affichage duelScoredThisRound est posé sur la manche
+        // où le duel marque, puis réinitialisé à la manche suivante (les
+        // points eux-mêmes sont conservés).
+        val (gameEngine, initial) = startWithDuelists { state ->
+            state.players.filter { it.isDuelist }.all { !it.isUndercover && !it.isWhite }
+        }
+        val duelists = initial.players.filter { it.isDuelist }
+        val first = duelists[0]
+        val second = duelists[1]
+        val voteState = reachVote(gameEngine, initial)
+        val target = voteState.players.first {
+            !it.isUndercover && !it.isWhite && !it.isDuelist
+        }
+
+        val result = castVotes(gameEngine, voteState) { currentState, voter ->
+            when (voter.id) {
+                first.id -> currentState.playerById(second.id)
+                second.id -> currentState.playerById(target.id)
+                target.id -> currentState.players.single { it.isUndercover }
+                else -> currentState.playerById(target.id)
+            }
+        }
+
+        assertEquals(GamePhase.ROUND_RESULT, result.phase)
+        assertTrue(result.duelScoredThisRound)
+
+        val nextRound = gameEngine.nextRound(result)
+        assertFalse(nextRound.duelScoredThisRound)
+        assertEquals(2, nextRound.duelPoints[first.id])
+        assertEquals(2, nextRound.duelPoints[second.id])
+    }
+
+    @Test
+    fun duelistsVotingSameSuspectLeaveTheRoundUnmarked() {
+        // Sans point marqué, le drapeau d'affichage reste à faux : l'écran
+        // de résultat n'affichera pas le score du duel cette manche-là.
+        val (gameEngine, initial) = startWithDuelists { state ->
+            state.players.filter { it.isDuelist }.all { !it.isUndercover && !it.isWhite }
+        }
+        val duelists = initial.players.filter { it.isDuelist }
+        val first = duelists[0]
+        val second = duelists[1]
+        val voteState = reachVote(gameEngine, initial)
+        val target = voteState.players.first {
+            !it.isUndercover && !it.isWhite && !it.isDuelist
+        }
+
+        val result = castVotes(gameEngine, voteState) { currentState, voter ->
+            if (voter.id == target.id) {
+                currentState.players.single { it.isUndercover }
+            } else {
+                currentState.playerById(target.id)
+            }
+        }
+
+        assertEquals(GamePhase.ROUND_RESULT, result.phase)
+        assertFalse(result.duelScoredThisRound)
+        assertEquals(1, result.duelPoints[first.id])
+        assertEquals(1, result.duelPoints[second.id])
+    }
+
+    @Test
+    fun duelCannotMarkNewRoundsAfterItEnds() {
+        // Régression (revue) : une fois le duel terminé (un duelliste
+        // éliminé), les manches suivantes ne posent plus le drapeau
+        // d'affichage — le score ne doit plus apparaître à l'écran de
+        // résultat, même si duelPoints reste conservé dans l'état.
+        val (gameEngine, initial) = startWithDuelists { state ->
+            state.players.filter { it.isDuelist }.all { !it.isUndercover && !it.isWhite }
+        }
+        val duelists = initial.players.filter { it.isDuelist }
+        val first = duelists[0]
+        val second = duelists[1]
+
+        // Tour 1 : votes différents, chacun passe à 2 points.
+        val voteState1 = reachVote(gameEngine, initial)
+        val target = voteState1.players.first {
+            !it.isUndercover && !it.isWhite && !it.isDuelist
+        }
+        val round1 = castVotes(gameEngine, voteState1) { currentState, voter ->
+            when (voter.id) {
+                first.id -> currentState.playerById(second.id)
+                second.id -> currentState.playerById(target.id)
+                target.id -> currentState.players.single { it.isUndercover }
+                else -> currentState.playerById(target.id)
+            }
+        }
+        assertTrue(round1.duelScoredThisRound)
+
+        // Tour 2 : le duel est remporté (3 points), second est éliminé.
+        val voteState2 = reachVote(gameEngine, gameEngine.nextRound(round1))
+        val undercover = voteState2.players.single { it.isUndercover }
+        val round2 = castVotes(gameEngine, voteState2) { currentState, voter ->
+            when (voter.id) {
+                first.id -> currentState.playerById(second.id)
+                second.id -> currentState.playerById(undercover.id)
+                else -> currentState.playerById(first.id)
+            }
+        }
+        assertEquals(second.id, round2.duelLoserId)
+        assertTrue(round2.duelScoredThisRound)
+
+        // Tour 3 : le duel est terminé, plus aucun point ne peut être marqué.
+        val voteState3 = reachVote(gameEngine, gameEngine.nextRound(round2))
+        val civilian = voteState3.activePlayers.first {
+            !it.isUndercover && !it.isWhite && !it.isDuelist
+        }
+        val round3 = castVotes(gameEngine, voteState3) { currentState, voter ->
+            if (voter.id == civilian.id) {
+                currentState.players.single { it.isUndercover }
+            } else {
+                currentState.playerById(civilian.id)
+            }
+        }
+
+        assertFalse(round3.duelScoredThisRound)
+        assertEquals(3, round3.duelPoints[first.id])
+        assertEquals(3, round3.duelPoints[second.id])
+    }
+
+    @Test
     fun duelWonAtWinningScoreEliminatesOpponentAndOverridesVote() {
         // Tour 1 : votes différents, chacun passe à 2 points, un civil est
         // éliminé par le vote. Tour 2 : les duellistes atteignent 3 points

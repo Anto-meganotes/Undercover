@@ -346,6 +346,9 @@ class UndercoverGameEngine(
             eliminatedLoverId = null,
             vengeanceVictimId = null,
             duelLoserId = null,
+            // Le score du duel n'est plus affiché d'une manche à l'autre :
+            // seule la manche où il a été marqué le montre.
+            duelScoredThisRound = false,
             voteTie = false
         )
     }
@@ -504,7 +507,10 @@ class UndercoverGameEngine(
         val scoredState = state.copy(
             duelPoints = state.duelPoints +
                 (first.id to firstScore) +
-                (second.id to secondScore)
+                (second.id to secondScore),
+            // Le score du duel n'est affiché en résultat que sur la manche
+            // où il vient d'être marqué (voir GameState.duelScoredThisRound).
+            duelScoredThisRound = true
         )
         val winnerId = when {
             firstScore >= DUEL_WINNING_SCORE && secondScore < DUEL_WINNING_SCORE -> first.id

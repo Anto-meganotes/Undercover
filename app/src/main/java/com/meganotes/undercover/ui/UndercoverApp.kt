@@ -1101,9 +1101,11 @@ private fun RoundResultScreen(
                 textAlign = TextAlign.Center
             )
         }
-        // Règle des Duelistes : le score du duel est affiché à chaque manche,
-        // et le duel remporté est révélé.
-        if (state.duelPoints.isNotEmpty()) {
+        // Règle des Duelistes : le score du duel n'est affiché que sur la
+        // manche où il a été marqué (duelScoredThisRound), sans être
+        // persisté d'une manche à l'autre dans l'affichage ; le duel
+        // remporté est révélé.
+        if (state.duelScoredThisRound) {
             val duelists = state.players.filter { it.isDuelist }
             if (duelists.size == 2) {
                 val first = duelists[0]
