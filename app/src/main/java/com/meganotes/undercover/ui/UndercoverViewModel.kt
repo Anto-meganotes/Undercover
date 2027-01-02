@@ -64,21 +64,6 @@ class UndercoverViewModel(
     var announcementPending: Boolean by mutableStateOf(restoreAnnouncementPending())
         private set
 
-    fun onPlayerNameChange(index: Int, name: String) {
-        updateSetup { current ->
-            current.copy(
-                playerNames = current.playerNames.mapIndexed { playerIndex, currentName ->
-                    if (playerIndex == index) {
-                        name.take(UndercoverGameEngine.MAX_PLAYER_NAME_LENGTH)
-                    } else {
-                        currentName
-                    }
-                },
-                errorMessage = null
-            )
-        }
-    }
-
     fun addPlayer() {
         updateSetup { current ->
             if (current.playerNames.size < UndercoverGameEngine.MAX_PLAYERS) {

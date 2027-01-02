@@ -202,8 +202,7 @@ private fun SetupScreen(
         }
         item {
             PlayersCard(
-                playerNames = state.playerNames,
-                onNameChange = viewModel::onPlayerNameChange,
+                playerCount = state.playerNames.size,
                 onAddPlayer = viewModel::addPlayer,
                 onRemovePlayer = viewModel::removePlayer
             )
@@ -298,8 +297,7 @@ private fun SetupScreen(
 
 @Composable
 private fun PlayersCard(
-    playerNames: List<String>,
-    onNameChange: (Int, String) -> Unit,
+    playerCount: Int,
     onAddPlayer: () -> Unit,
     onRemovePlayer: () -> Unit
 ) {
@@ -316,33 +314,27 @@ private fun PlayersCard(
                 )
                 FilledTonalIconButton(
                     onClick = onRemovePlayer,
-                    enabled = playerNames.size > UndercoverGameEngine.MIN_PLAYERS
+                    enabled = playerCount > UndercoverGameEngine.MIN_PLAYERS
                 ) {
                     Text("−", fontSize = 22.sp)
                 }
                 Text(
-                    text = playerNames.size.toString(),
+                    text = playerCount.toString(),
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.padding(horizontal = 12.dp)
                 )
                 FilledTonalIconButton(
                     onClick = onAddPlayer,
-                    enabled = playerNames.size < UndercoverGameEngine.MAX_PLAYERS
+                    enabled = playerCount < UndercoverGameEngine.MAX_PLAYERS
                 ) {
                     Text("+", fontSize = 22.sp)
                 }
             }
-            playerNames.forEachIndexed { index, name ->
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { onNameChange(index, it) },
-                    label = { Text("Nom du joueur ${index + 1}") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
+            // Les pseudos ne se saisissent plus ici : chacun les choisit à
+            // son tour pendant l'inscription individuelle (avec sa photo).
             Text(
-                text = "De ${UndercoverGameEngine.MIN_PLAYERS} à ${UndercoverGameEngine.MAX_PLAYERS} joueurs sur le même appareil.",
+                text = "De ${UndercoverGameEngine.MIN_PLAYERS} à ${UndercoverGameEngine.MAX_PLAYERS} joueurs sur le même appareil. " +
+                    "Chacun saisira son pseudo et sa photo à son tour, au lancement de la partie.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
