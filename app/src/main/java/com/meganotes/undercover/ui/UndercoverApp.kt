@@ -73,7 +73,8 @@ import com.meganotes.undercover.ui.theme.UndercoverPalette
 fun UndercoverApp(viewModel: UndercoverViewModel) {
     val game = viewModel.gameState
     // Captures d'écran bloquées uniquement sur les écrans privés (mot
-    // révélé, vote secret, devinette finale) ; tout le reste est capturable.
+    // révélé, vote secret, verdict de la Déesse, vengeance, devinette
+    // finale) ; tout le reste est capturable.
     ScreenshotSecurityEffect(game?.phase)
     var showQuitDialog by rememberSaveable { mutableStateOf(false) }
 

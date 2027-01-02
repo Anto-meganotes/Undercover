@@ -11,13 +11,16 @@ import com.meganotes.undercover.game.GamePhase
 
 /**
  * Phases dont l'écran est privé : son contenu (mot secret révélé, vote
- * secret, devinette finale) ne doit pas fuiter par capture d'écran ou
- * partage. Toutes les autres phases (configuration, inscription, indices,
- * résultats publics…) restent capturables.
+ * secret, verdict secret de la Déesse, choix secret de la Vengeuse,
+ * devinette finale) ne doit pas fuiter par capture d'écran ou partage.
+ * Toutes les autres phases (configuration, inscription, indices, résultats
+ * publics…) restent capturables.
  */
 internal fun GamePhase.blocksScreenshots(): Boolean = when (this) {
     GamePhase.WORD_REVEAL,
     GamePhase.VOTE,
+    GamePhase.GODDESS_VERDICT,
+    GamePhase.VENGEANCE,
     GamePhase.FINAL_GUESS -> true
     else -> false
 }
