@@ -530,6 +530,11 @@ private fun GameScreen(
             onCondemn = { suspectId -> viewModel.onGoddessCondemn(state, suspectId) },
             modifier = modifier
         )
+        GamePhase.VENGEANCE -> AvengerVengeanceScreen(
+            state = state,
+            onVengeance = { victimId -> viewModel.onAvengerVengeance(state, victimId) },
+            modifier = modifier
+        )
         GamePhase.ROUND_RESULT -> RoundResultScreen(
             state = state,
             onNextRound = { viewModel.onNextRound(state) },
@@ -862,6 +867,77 @@ private fun GoddessVerdictScreen(
         PrimaryButton(
             label = "Condamner ce joueur",
             onClick = { selectedId?.let(onCondemn) },
+            enabled = selectedId != null
+        )
+    }
+}
+
+@Composable
+private fun AvengerVengeanceScreen(
+    state: GameState,
+    onVengeance: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var selectedId by remember(state.activePlayerId) { mutableStateOf<Int?>(null) }
+    ScrollingGameContent(modifier = modifier) {
+        Text(
+            text = "LA VENGEANCE",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary
+        )
+        Text(
+            text = "${state.activePlayer.name} emporte quelqu’un avec elle",
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center
+        )
+        Text(
+            text = "Éliminée, ${state.activePlayer.name} était la Vengeuse : passe-lui l’appareil, " +
+                "elle désigne immédiatement le joueur éliminé avec elle. Son choix sera révélé à tous.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
+        )
+        // La Vengeuse est éliminée : seuls les joueurs encore en jeu peuvent
+        // être désignés.
+        state.activePlayers.forEach { player ->
+            val selected = selectedId == player.id
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { selectedId = player.id },
+                border = if (selected) {
+                    BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+                } else {
+                    null
+                },
+                colors = CardDefaults.cardColors(
+                    containerColor = if (selected) {
+                        MaterialTheme.colorScheme.secondaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant
+                    }
+                )
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RadioButton(
+                        selected = selected,
+                        onClick = { selectedId = player.id }
+                    )
+                    Text(
+                        text = player.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+        PrimaryButton(
+            label = "Éliminer ce joueur avec elle",
+            onClick = { selectedId?.let(onVengeance) },
             enabled = selectedId != null
         )
     }

@@ -10,7 +10,7 @@ import java.io.Serializable
  * BadParcelableException sur Android) puis invalidés au lieu d'être lus
  * silencieusement.
  */
-internal const val STATE_SERIAL_VERSION: Long = 5L
+internal const val STATE_SERIAL_VERSION: Long = 6L
 
 data class WordPair(
     val civilian: String,
@@ -48,6 +48,16 @@ data class Player(
      * Mr. Meme. Il conserve le mot et le camp de son rôle.
      */
     val isMeme: Boolean = false,
+    /**
+     * La Vengeuse : éliminée par le vote ou par le verdict de la Déesse,
+     * elle désigne immédiatement un autre joueur, éliminé avec elle (phase
+     * VENGEANCE). Pouvoir confié à l'un des joueurs, quel que soit son camp
+     * (civil, Undercover ou Mister White) : elle conserve son mot et son
+     * rôle. Sa vengeance est immédiate et prioritaire sur sa propre
+     * dernière chance ; elle ne se déclenche pas lors d'une élimination en
+     * chaîne (partenaire amoureux, victime d'une vengeance).
+     */
+    val isAvenger: Boolean = false,
     val eliminated: Boolean = false
 ) : Serializable {
     companion object {
@@ -65,6 +75,9 @@ enum class GamePhase {
     // Justice, y compris si elle est éliminée : son pouvoir lui survit.
     GODDESS_HANDOFF,
     GODDESS_VERDICT,
+    // Pendant cette phase, activePlayerId désigne la Vengeuse éliminée :
+    // elle désigne le joueur qui sera éliminé avec elle.
+    VENGEANCE,
     ROUND_RESULT,
     FINAL_HANDOFF,
     FINAL_GUESS,
@@ -93,6 +106,13 @@ data class GameState(
      * sur l'écran de résultat. Réinitialisé à chaque nouvelle manche.
      */
     val eliminatedLoverId: Int? = null,
+    /**
+     * Victime de la vengeance lors de la dernière élimination (règle de la
+     * Vengeuse) : non nul, le rôle de la Vengeuse (eliminatedPlayerId) et
+     * l'identité de sa victime sont révélés sur l'écran de résultat.
+     * Réinitialisé à chaque nouvelle manche.
+     */
+    val vengeanceVictimId: Int? = null,
     val voteTie: Boolean = false,
     val winner: Winner? = null,
     val finalGuess: String? = null

@@ -199,6 +199,9 @@ class UndercoverViewModel(
     fun onGoddessCondemn(expectedState: GameState, suspectId: Int) =
         updateGame(expectedState) { engine.goddessCondemn(it, suspectId) }
 
+    fun onAvengerVengeance(expectedState: GameState, victimId: Int) =
+        updateGame(expectedState) { engine.avengerVengeance(it, victimId) }
+
     fun onNextRound(expectedState: GameState) =
         updateGame(expectedState) { engine.nextRound(it) }
 
