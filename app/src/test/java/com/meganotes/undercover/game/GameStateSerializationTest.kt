@@ -10,6 +10,7 @@ import java.io.ObjectOutputStream
 import java.io.ObjectStreamClass
 import kotlin.random.Random
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -422,6 +423,26 @@ class GameStateSerializationTest {
         assertEquals(state, restored)
         assertEquals(civilians[1].id, restored.votes[ghost.id])
         assertTrue(restored.playerById(ghost.id).eliminated)
+    }
+
+    @Test
+    fun gameStateWithPhotoUrisCanBeSerialized() {
+        // L'URI de photo de profil (jamais de bitmap) doit survivre à
+        // l'aller-retour de sérialisation de GameState.
+        val started = UndercoverGameEngine(Random(7)).start(names, WordRepository.themes)
+        val photoUri =
+            "content://com.meganotes.undercover.fileprovider/profile_photos/player_0.jpg"
+        val state = started.copy(
+            players = started.players.mapIndexed { index, player ->
+                player.copy(photoUri = if (index == 0) photoUri else null)
+            }
+        )
+
+        val restored = roundTrip(state) as GameState
+
+        assertEquals(state, restored)
+        assertEquals(photoUri, restored.players[0].photoUri)
+        assertNull(restored.players[1].photoUri)
     }
 
     @Test

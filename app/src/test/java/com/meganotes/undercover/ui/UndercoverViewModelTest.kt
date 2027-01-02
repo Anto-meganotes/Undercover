@@ -7,6 +7,7 @@ import com.meganotes.undercover.game.Player
 import com.meganotes.undercover.game.UndercoverGameEngine
 import kotlin.random.Random
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -1204,6 +1205,326 @@ class UndercoverViewModelTest {
             state,
             savedStateHandle.get<GameState>(UndercoverViewModel.GAME_STATE_KEY)
         )
+    }
+
+    @Test
+    fun startGamePendingAnnouncementIsPersisted() {
+        viewModel.startGame()
+
+        assertTrue(viewModel.announcementPending)
+        assertEquals(
+            true,
+            savedStateHandle.get<Boolean>(UndercoverViewModel.ANNOUNCEMENT_PENDING_KEY)
+        )
+        assertEquals(GamePhase.WORD_HANDOFF, viewModel.gameState!!.phase)
+
+        val restored = UndercoverViewModel(
+            savedStateHandle,
+            UndercoverGameEngine(Random(1))
+        )
+        assertTrue(restored.announcementPending)
+    }
+
+    @Test
+    fun announcementConfirmedIsPersisted() {
+        viewModel.startGame()
+        viewModel.onAnnouncementConfirmed()
+
+        assertFalse(viewModel.announcementPending)
+        assertEquals(
+            false,
+            savedStateHandle.get<Boolean>(UndercoverViewModel.ANNOUNCEMENT_PENDING_KEY)
+        )
+
+        val restored = UndercoverViewModel(
+            savedStateHandle,
+            UndercoverGameEngine(Random(1))
+        )
+        assertFalse(restored.announcementPending)
+        assertEquals(GamePhase.WORD_HANDOFF, restored.gameState!!.phase)
+    }
+
+    @Test
+    fun pendingAnnouncementIsClearedWhenGameStateIsUnreadable() {
+        // Cohérence des clés : une annonce pendante sans partie restaurable
+        // (sauvegarde invalidée) est effacée au lieu de rester bloquée.
+        savedStateHandle[UndercoverViewModel.GAME_STATE_KEY] = "état v1.1 illisible"
+        savedStateHandle[UndercoverViewModel.ANNOUNCEMENT_PENDING_KEY] = true
+
+        val restored = UndercoverViewModel(
+            savedStateHandle,
+            UndercoverGameEngine(Random(1))
+        )
+
+        assertNull(restored.gameState)
+        assertFalse(restored.announcementPending)
+        assertNull(savedStateHandle.get<Any?>(UndercoverViewModel.ANNOUNCEMENT_PENDING_KEY))
+    }
+
+    @Test
+    fun registrationNameChangeUpdatesActivePlayerAndPersists() {
+        viewModel.startGame()
+        viewModel.onAnnouncementConfirmed()
+
+        viewModel.onRegistrationNameChange("Alice")
+
+        val state = viewModel.gameState!!
+        assertEquals("Alice", state.activePlayer.name)
+        assertEquals("Joueur 2", state.players[1].name)
+        assertEquals(
+            state,
+            savedStateHandle.get<GameState>(UndercoverViewModel.GAME_STATE_KEY)
+        )
+    }
+
+    @Test
+    fun registrationNameChangeIsIgnoredOutsideWordHandoff() {
+        viewModel.startGame()
+        val clueState = advanceToClue()
+
+        viewModel.onRegistrationNameChange("NouveauNom")
+
+        assertSame(clueState, viewModel.gameState)
+    }
+
+    @Test
+    fun blankRegistrationNameBlocksReveal() {
+        viewModel.startGame()
+        viewModel.onAnnouncementConfirmed()
+        viewModel.onRegistrationNameChange("   ")
+        val state = viewModel.gameState!!
+
+        assertNotNull(registrationNameError(state))
+
+        viewModel.onRevealWord(state)
+
+        assertSame(state, viewModel.gameState)
+        assertEquals(GamePhase.WORD_HANDOFF, viewModel.gameState!!.phase)
+    }
+
+    @Test
+    fun duplicateRegistrationNameBlocksReveal() {
+        viewModel.startGame()
+        viewModel.onAnnouncementConfirmed()
+        // « Joueur 2 » est déjà porté par le deuxième joueur (casse et
+        // espaces ignorés, comme le moteur).
+        viewModel.onRegistrationNameChange("  JOUEUR 2  ")
+        val state = viewModel.gameState!!
+
+        assertNotNull(registrationNameError(state))
+
+        viewModel.onRevealWord(state)
+
+        assertSame(state, viewModel.gameState)
+        assertEquals(GamePhase.WORD_HANDOFF, viewModel.gameState!!.phase)
+    }
+
+    @Test
+    fun duplicateRegistrationNameIsDetectedAcrossPlayers() {
+        viewModel.startGame()
+        viewModel.onAnnouncementConfirmed()
+        // Le premier joueur s'inscrire « Alice » et révèle son mot.
+        viewModel.onRegistrationNameChange("Alice")
+        var state = viewModel.gameState!!
+        viewModel.onRevealWord(state)
+        state = viewModel.gameState!!
+        viewModel.onWordHidden(state)
+        state = viewModel.gameState!!
+        assertEquals(1, state.activePlayerId)
+
+        // Le deuxième tente « alice » : refusé.
+        viewModel.onRegistrationNameChange(" alice ")
+        state = viewModel.gameState!!
+
+        assertNotNull(registrationNameError(state))
+    }
+
+    @Test
+    fun revealTrimsRegistrationName() {
+        viewModel.startGame()
+        viewModel.onAnnouncementConfirmed()
+        viewModel.onRegistrationNameChange("  Alice  ")
+        var state = viewModel.gameState!!
+        assertNull(registrationNameError(state))
+
+        viewModel.onRevealWord(state)
+        state = viewModel.gameState!!
+
+        assertEquals(GamePhase.WORD_REVEAL, state.phase)
+        assertEquals("Alice", state.activePlayer.name)
+    }
+
+    @Test
+    fun registrationNameErrorIsNullOutsideWordHandoff() {
+        viewModel.startGame()
+        val clueState = advanceToClue()
+
+        assertNull(registrationNameError(clueState))
+    }
+
+    @Test
+    fun photoChangeUpdatesActivePlayerAndPersists() {
+        viewModel.startGame()
+        viewModel.onAnnouncementConfirmed()
+        val uri = "content://com.meganotes.undercover.fileprovider/profile_photos/player_1.jpg"
+
+        viewModel.onPlayerPhotoChange(uri)
+
+        val state = viewModel.gameState!!
+        assertEquals(uri, state.activePlayer.photoUri)
+        assertTrue(state.players.drop(1).all { it.photoUri == null })
+        assertEquals(
+            state,
+            savedStateHandle.get<GameState>(UndercoverViewModel.GAME_STATE_KEY)
+        )
+    }
+
+    @Test
+    fun photoChangeIsIgnoredOutsideWordHandoff() {
+        viewModel.startGame()
+        val clueState = advanceToClue()
+
+        viewModel.onPlayerPhotoChange("content://photo/x")
+
+        assertSame(clueState, viewModel.gameState)
+    }
+
+    @Test
+    fun photoCanBeRemovedDuringRegistration() {
+        viewModel.startGame()
+        viewModel.onPlayerPhotoChange("content://photo/x")
+        assertNotNull(viewModel.gameState!!.activePlayer.photoUri)
+
+        viewModel.onPlayerPhotoChange(null)
+
+        assertNull(viewModel.gameState!!.activePlayer.photoUri)
+    }
+
+    @Test
+    fun rematchCarriesNamesAndPhotosAndPendingAnnouncement() {
+        viewModel.startGame()
+        viewModel.onAnnouncementConfirmed()
+        viewModel.onRegistrationNameChange("Alice")
+        viewModel.onPlayerPhotoChange("content://photo/0")
+        val previous = viewModel.gameState!!
+
+        viewModel.rematch(previous)
+
+        val newState = viewModel.gameState!!
+        assertTrue(newState !== previous)
+        assertEquals(GamePhase.WORD_HANDOFF, newState.phase)
+        assertTrue(viewModel.announcementPending)
+        assertEquals("Alice", newState.players[0].name)
+        assertEquals("content://photo/0", newState.players[0].photoUri)
+        assertEquals("Joueur 2", newState.players[1].name)
+        assertNull(newState.players[1].photoUri)
+        assertEquals(
+            newState,
+            savedStateHandle.get<GameState>(UndercoverViewModel.GAME_STATE_KEY)
+        )
+    }
+
+    @Test
+    fun editGameSyncsRegistrationNamesBackToSetup() {
+        viewModel.startGame()
+        viewModel.onAnnouncementConfirmed()
+        viewModel.onRegistrationNameChange("Alice")
+
+        viewModel.editGame()
+
+        assertNull(viewModel.gameState)
+        assertFalse(viewModel.announcementPending)
+        assertEquals("Alice", viewModel.setupUiState.playerNames[0])
+        assertNull(savedStateHandle.get<GameState>(UndercoverViewModel.GAME_STATE_KEY))
+        assertEquals(
+            false,
+            savedStateHandle.get<Boolean>(UndercoverViewModel.ANNOUNCEMENT_PENDING_KEY)
+        )
+    }
+
+    @Test
+    fun fullRegistrationFlowReachesClueWithNamesAndPhotos() {
+        viewModel.startGame()
+        assertTrue(viewModel.announcementPending)
+        viewModel.onAnnouncementConfirmed()
+        var state = viewModel.gameState!!
+        val total = state.players.size
+
+        for (index in 0 until total) {
+            assertEquals(GamePhase.WORD_HANDOFF, state.phase)
+            assertEquals(index, state.activePlayerId)
+            viewModel.onRegistrationNameChange("P$index")
+            viewModel.onPlayerPhotoChange("content://photo/$index")
+            state = viewModel.gameState!!
+            assertNull(registrationNameError(state))
+
+            viewModel.onRevealWord(state)
+            state = viewModel.gameState!!
+            assertEquals(GamePhase.WORD_REVEAL, state.phase)
+
+            viewModel.onWordHidden(state)
+            state = viewModel.gameState!!
+        }
+
+        // Sans Déesse en jeu (configuration par défaut), les indices suivent.
+        assertEquals(GamePhase.CLUE, state.phase)
+        assertFalse(viewModel.announcementPending)
+        state.players.forEachIndexed { index, player ->
+            assertEquals("P$index", player.name)
+            assertEquals("content://photo/$index", player.photoUri)
+        }
+        assertEquals(
+            state,
+            savedStateHandle.get<GameState>(UndercoverViewModel.GAME_STATE_KEY)
+        )
+    }
+
+    @Test
+    fun roleDistributionTextMatchesAnnouncementFormat() {
+        val players = listOf(
+            Player(id = 0, name = "A", word = "mot", isUndercover = true),
+            Player(id = 1, name = "B", word = "???", isUndercover = false, isWhite = true),
+            Player(id = 2, name = "C", word = "mot", isUndercover = false),
+            Player(id = 3, name = "D", word = "mot", isUndercover = false),
+            Player(id = 4, name = "E", word = "mot", isUndercover = false),
+            Player(id = 5, name = "F", word = "mot", isUndercover = false)
+        )
+
+        assertEquals(
+            "6 joueurs : 1 Undercover, 1 Mister White, 4 civils",
+            roleDistributionText(players)
+        )
+    }
+
+    @Test
+    fun roleDistributionTextPluralizesAndOmitsEmptyCamps() {
+        val twoEach = listOf(
+            Player(id = 0, name = "A", word = "mot", isUndercover = true),
+            Player(id = 1, name = "B", word = "mot", isUndercover = true),
+            Player(id = 2, name = "C", word = "???", isUndercover = false, isWhite = true),
+            Player(id = 3, name = "D", word = "???", isUndercover = false, isWhite = true),
+            Player(id = 4, name = "E", word = "mot", isUndercover = false),
+            Player(id = 5, name = "F", word = "mot", isUndercover = false)
+        )
+        assertEquals(
+            "6 joueurs : 2 Undercovers, 2 Mister Whites, 2 civils",
+            roleDistributionText(twoEach)
+        )
+
+        val noWhite = listOf(
+            Player(id = 0, name = "A", word = "mot", isUndercover = true),
+            Player(id = 1, name = "B", word = "mot", isUndercover = false),
+            Player(id = 2, name = "C", word = "mot", isUndercover = false),
+            Player(id = 3, name = "D", word = "mot", isUndercover = false)
+        )
+        assertEquals("4 joueurs : 1 Undercover, 3 civils", roleDistributionText(noWhite))
+
+        val singleCivil = listOf(
+            Player(id = 0, name = "A", word = "mot", isUndercover = true),
+            Player(id = 1, name = "B", word = "mot", isUndercover = true),
+            Player(id = 2, name = "C", word = "mot", isUndercover = false)
+        )
+        assertEquals("3 joueurs : 2 Undercovers, 1 civil", roleDistributionText(singleCivil))
     }
 
     private fun advanceToClue(): GameState {
