@@ -220,6 +220,9 @@ class UndercoverViewModel(
     fun onWordHidden(expectedState: GameState) =
         updateGame(expectedState) { engine.wordHidden(it) }
 
+    fun onGoddessAnnounced(expectedState: GameState) =
+        updateGame(expectedState) { engine.goddessAnnounced(it) }
+
     fun onClueSubmitted(expectedState: GameState) {
         // Anti double-clic : clueSubmitted est la seule transition pouvant
         // réussir sans changer de phase (rotation CLUE -> CLUE). Rejouée sur

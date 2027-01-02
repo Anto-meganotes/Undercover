@@ -116,6 +116,21 @@ class GameStateSerializationTest {
     }
 
     @Test
+    fun gameStateInGoddessAnnouncementCanBeSerialized() {
+        val engine = UndercoverGameEngine(Random(7))
+        var state = engine.start(names, WordRepository.themes, goddessCount = 1)
+        // 3 joueurs : la distribution des mots se termine sur l'annonce
+        // publique de la Déesse.
+        repeat(3) {
+            state = engine.revealWord(state)
+            state = engine.wordHidden(state)
+        }
+        assertEquals(GamePhase.GODDESS_ANNOUNCEMENT, state.phase)
+
+        assertEquals(state, roundTrip(state))
+    }
+
+    @Test
     fun setupStateWithLoversCanBeSerialized() {
         val setup = SetupUiState(loversCount = 1)
 
@@ -274,6 +289,47 @@ class GameStateSerializationTest {
     }
 
     @Test
+    fun gameStateWithDuelScoreMarkedCanBeSerialized() {
+        // Manche où les Duelistes marquent : le drapeau d'affichage
+        // duelScoredThisRound doit survivre à l'aller-retour.
+        val engine = UndercoverGameEngine(Random(7))
+        var state = advanceToVote(
+            engine,
+            engine.start(
+                listOf("Alice", "Bruno", "Chloé", "David", "Emma", "Lucas"),
+                WordRepository.themes,
+                duelistsCount = 1
+            )
+        )
+        val duelists = state.players.filter { it.isDuelist }
+        val first = duelists[0]
+        val second = duelists[1]
+        val target = state.players.first {
+            !it.isUndercover && !it.isWhite && !it.isDuelist
+        }
+        while (state.phase == GamePhase.VOTE || state.phase == GamePhase.VOTE_HANDOFF) {
+            state = if (state.phase == GamePhase.VOTE_HANDOFF) {
+                engine.votingStarted(state)
+            } else {
+                val suspect = when (state.activePlayerId) {
+                    first.id -> second
+                    second.id -> target
+                    target.id -> state.players.single { it.isUndercover }
+                    else -> target
+                }
+                engine.vote(state, suspect.id)
+            }
+        }
+        assertTrue(state.duelScoredThisRound)
+
+        val restored = roundTrip(state) as GameState
+
+        assertEquals(state, restored)
+        assertTrue(restored.duelScoredThisRound)
+        assertEquals(state.duelPoints, restored.duelPoints)
+    }
+
+    @Test
     fun setupStateWithGhostCanBeSerialized() {
         val setup = SetupUiState(ghostCount = 1)
 
@@ -417,6 +473,7 @@ class GameStateSerializationTest {
             state = when (state.phase) {
                 GamePhase.WORD_HANDOFF -> engine.revealWord(state)
                 GamePhase.WORD_REVEAL -> engine.wordHidden(state)
+                GamePhase.GODDESS_ANNOUNCEMENT -> engine.goddessAnnounced(state)
                 GamePhase.CLUE -> engine.clueSubmitted(state)
                 GamePhase.VOTE_HANDOFF -> engine.votingStarted(state)
                 else -> error("Phase inattendue : ${state.phase}")

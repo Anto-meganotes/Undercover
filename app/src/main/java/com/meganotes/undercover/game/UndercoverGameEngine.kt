@@ -223,16 +223,41 @@ class UndercoverGameEngine(
         if (state.phase != GamePhase.WORD_REVEAL) return state
         val nextPlayerId = nextActivePlayerId(state.players, state.activePlayerId)
         return if (nextPlayerId == null) {
-            state.copy(
-                phase = GamePhase.CLUE,
-                activePlayerId = firstActivePlayerId(state.players)
-            )
+            // Règle officielle : une fois tous les mots secrets distribués,
+            // la Déesse de la Justice est annoncée publiquement avant la
+            // phase d'indices. Sans Déesse en jeu, on enchaîne directement.
+            val goddess = state.players.firstOrNull { it.isGoddess }
+            if (goddess != null) {
+                state.copy(
+                    phase = GamePhase.GODDESS_ANNOUNCEMENT,
+                    activePlayerId = goddess.id
+                )
+            } else {
+                state.copy(
+                    phase = GamePhase.CLUE,
+                    activePlayerId = firstActivePlayerId(state.players)
+                )
+            }
         } else {
             state.copy(
                 phase = GamePhase.WORD_HANDOFF,
                 activePlayerId = nextPlayerId
             )
         }
+    }
+
+    /**
+     * Clôt l'annonce publique de la Déesse de la Justice (règle officielle :
+     * elle est révélée à tous une fois les mots distribués) et ouvre la
+     * phase d'indices. Rejouée sur un état dont la phase a déjà avancé
+     * (double-clic), elle retourne l'état inchangé.
+     */
+    fun goddessAnnounced(state: GameState): GameState {
+        if (state.phase != GamePhase.GODDESS_ANNOUNCEMENT) return state
+        return state.copy(
+            phase = GamePhase.CLUE,
+            activePlayerId = firstActivePlayerId(state.players)
+        )
     }
 
     /**
@@ -346,6 +371,9 @@ class UndercoverGameEngine(
             eliminatedLoverId = null,
             vengeanceVictimId = null,
             duelLoserId = null,
+            // Le score du duel n'est plus affiché d'une manche à l'autre :
+            // seule la manche où il a été marqué le montre.
+            duelScoredThisRound = false,
             voteTie = false
         )
     }
@@ -504,7 +532,10 @@ class UndercoverGameEngine(
         val scoredState = state.copy(
             duelPoints = state.duelPoints +
                 (first.id to firstScore) +
-                (second.id to secondScore)
+                (second.id to secondScore),
+            // Le score du duel n'est affiché en résultat que sur la manche
+            // où il vient d'être marqué (voir GameState.duelScoredThisRound).
+            duelScoredThisRound = true
         )
         val winnerId = when {
             firstScore >= DUEL_WINNING_SCORE && secondScore < DUEL_WINNING_SCORE -> first.id

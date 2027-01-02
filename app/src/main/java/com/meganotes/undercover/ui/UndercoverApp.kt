@@ -546,6 +546,14 @@ private fun GameScreen(
             onWordHidden = { viewModel.onWordHidden(state) },
             modifier = modifier
         )
+        // Règle officielle : la Déesse de la Justice est annoncée à tous
+        // une fois les mots distribués (écran public ; pendant cette phase,
+        // activePlayerId désigne la Déesse).
+        GamePhase.GODDESS_ANNOUNCEMENT -> GoddessAnnouncementScreen(
+            goddess = state.activePlayer,
+            onContinue = { viewModel.onGoddessAnnounced(state) },
+            modifier = modifier
+        )
         GamePhase.CLUE -> ClueScreen(
             state = state,
             onClueSubmitted = { viewModel.onClueSubmitted(state) },
@@ -661,6 +669,35 @@ private fun HandoffScreen(
         )
         Spacer(modifier = Modifier.height(28.dp))
         PrimaryButton(label = buttonLabel, onClick = onContinue)
+    }
+}
+
+@Composable
+private fun GoddessAnnouncementScreen(
+    goddess: Player,
+    onContinue: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    CenteredGameContent(modifier = modifier) {
+        Text(text = "⚖️", fontSize = 64.sp)
+        Spacer(modifier = Modifier.height(16.dp))
+        Text(
+            text = "${goddess.name} est la Déesse de la Justice !",
+            style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        Text(
+            text = "Tous les mots ont été distribués : selon la règle officielle, " +
+                "la Déesse est révélée à tous. En cas d’égalité des votes, c’est elle " +
+                "qui désigne le joueur éliminé — et son pouvoir lui survit, même éliminée.",
+            style = MaterialTheme.typography.bodyLarge,
+            textAlign = TextAlign.Center,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.height(28.dp))
+        PrimaryButton(label = "Place aux indices", onClick = onContinue)
     }
 }
 
@@ -1101,9 +1138,11 @@ private fun RoundResultScreen(
                 textAlign = TextAlign.Center
             )
         }
-        // Règle des Duelistes : le score du duel est affiché à chaque manche,
-        // et le duel remporté est révélé.
-        if (state.duelPoints.isNotEmpty()) {
+        // Règle des Duelistes : le score du duel n'est affiché que sur la
+        // manche où il a été marqué (duelScoredThisRound), sans être
+        // persisté d'une manche à l'autre dans l'affichage ; le duel
+        // remporté est révélé.
+        if (state.duelScoredThisRound) {
             val duelists = state.players.filter { it.isDuelist }
             if (duelists.size == 2) {
                 val first = duelists[0]
