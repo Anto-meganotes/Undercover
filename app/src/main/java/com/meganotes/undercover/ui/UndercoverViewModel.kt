@@ -34,6 +34,12 @@ class UndercoverViewModel(
 ) : ViewModel() {
     private var engine = UndercoverGameEngine()
 
+    /** Horloge injectable (tests) pour la fenêtre anti double action. */
+    internal var nowMs: () -> Long = { System.currentTimeMillis() }
+
+    /** Horodatage de la dernière soumission d'indice acceptée (anti double-clic). */
+    private var lastClueSubmittedAtMs: Long? = null
+
     internal constructor(
         savedStateHandle: SavedStateHandle,
         engine: UndercoverGameEngine
@@ -214,8 +220,21 @@ class UndercoverViewModel(
     fun onWordHidden(expectedState: GameState) =
         updateGame(expectedState) { engine.wordHidden(it) }
 
-    fun onClueSubmitted(expectedState: GameState) =
+    fun onClueSubmitted(expectedState: GameState) {
+        // Anti double-clic : clueSubmitted est la seule transition pouvant
+        // réussir sans changer de phase (rotation CLUE -> CLUE). Rejouée sur
+        // l'état avancé dans la fenêtre de double action, elle ferait sauter
+        // l'indice d'un joueur — le moteur, pur, ne peut pas distinguer ce
+        // cas d'une soumission légitime. Une action reçue dans la fenêtre
+        // suivant une action acceptée est ignorée ; passée la fenêtre, elle
+        // redevient acceptée (l'horloge est injectable pour les tests).
+        if (gameState !== expectedState) return
+        val now = nowMs()
+        val last = lastClueSubmittedAtMs
+        if (last != null && now - last < DOUBLE_ACTION_WINDOW_MS) return
+        lastClueSubmittedAtMs = now
         updateGame(expectedState) { engine.clueSubmitted(it) }
+    }
 
     fun onVotingStarted(expectedState: GameState) =
         updateGame(expectedState) { engine.votingStarted(it) }
@@ -390,5 +409,8 @@ class UndercoverViewModel(
     companion object {
         internal const val GAME_STATE_KEY = "undercover_game_state"
         internal const val SETUP_STATE_KEY = "undercover_setup_state"
+
+        /** Fenêtre anti double action, supérieure au double-tap système (300 ms). */
+        internal const val DOUBLE_ACTION_WINDOW_MS = 500L
     }
 }

@@ -2,6 +2,18 @@ package com.meganotes.undercover.game
 
 import kotlin.random.Random
 
+/**
+ * Moteur de jeu pur : chaque transition prend un état et retourne un nouvel
+ * état. Rejouée sur un état dont la phase a déjà avancé (action périmée,
+ * second temps d'un double-clic), une transition retourne l'état inchangé
+ * au lieu de lever IllegalArgumentException. Seules les validations d'entrée
+ * utilisateur (noms, thèmes, compteurs de rôles, suspects, propositions)
+ * restent strictes (require). Cas particulier : clueSubmitted peut réussir
+ * sans changer de phase (rotation CLUE -> CLUE) ; le moteur, pur et sans
+ * mémoire, ne peut pas y distinguer un double-clic d'une soumission
+ * légitime du joueur suivant — la protection contre la double action rapide
+ * y est portée par le ViewModel (fenêtre anti double action).
+ */
 class UndercoverGameEngine(
     private val random: Random = Random.Default
 ) {
@@ -203,12 +215,12 @@ class UndercoverGameEngine(
     }
 
     fun revealWord(state: GameState): GameState {
-        requirePhase(state, GamePhase.WORD_HANDOFF)
+        if (state.phase != GamePhase.WORD_HANDOFF) return state
         return state.copy(phase = GamePhase.WORD_REVEAL)
     }
 
     fun wordHidden(state: GameState): GameState {
-        requirePhase(state, GamePhase.WORD_REVEAL)
+        if (state.phase != GamePhase.WORD_REVEAL) return state
         val nextPlayerId = nextActivePlayerId(state.players, state.activePlayerId)
         return if (nextPlayerId == null) {
             state.copy(
@@ -231,7 +243,7 @@ class UndercoverGameEngine(
      * d'indice ; la rotation des tours reste identique pour tous.
      */
     fun clueSubmitted(state: GameState): GameState {
-        requirePhase(state, GamePhase.CLUE)
+        if (state.phase != GamePhase.CLUE) return state
         val nextPlayerId = nextActivePlayerId(state.players, state.activePlayerId)
         return if (nextPlayerId == null) {
             state.copy(
@@ -246,12 +258,12 @@ class UndercoverGameEngine(
     }
 
     fun votingStarted(state: GameState): GameState {
-        requirePhase(state, GamePhase.VOTE_HANDOFF)
+        if (state.phase != GamePhase.VOTE_HANDOFF) return state
         return state.copy(phase = GamePhase.VOTE)
     }
 
     fun vote(state: GameState, suspectId: Int): GameState {
-        requirePhase(state, GamePhase.VOTE)
+        if (state.phase != GamePhase.VOTE) return state
         require(suspectId != state.activePlayerId) {
             "Tu ne peux pas voter pour toi."
         }
@@ -275,12 +287,12 @@ class UndercoverGameEngine(
     }
 
     fun goddessVerdictStarted(state: GameState): GameState {
-        requirePhase(state, GamePhase.GODDESS_HANDOFF)
+        if (state.phase != GamePhase.GODDESS_HANDOFF) return state
         return state.copy(phase = GamePhase.GODDESS_VERDICT)
     }
 
     fun goddessCondemn(state: GameState, suspectId: Int): GameState {
-        requirePhase(state, GamePhase.GODDESS_VERDICT)
+        if (state.phase != GamePhase.GODDESS_VERDICT) return state
         // La Déesse peut se désigner elle-même si elle fait partie de
         // l'égalité : seul le statut de candidat compte.
         require(state.tieCandidates.any { it.id == suspectId }) {
@@ -303,7 +315,7 @@ class UndercoverGameEngine(
      * l'écran de résultat.
      */
     fun avengerVengeance(state: GameState, victimId: Int): GameState {
-        requirePhase(state, GamePhase.VENGEANCE)
+        if (state.phase != GamePhase.VENGEANCE) return state
         val avengerId = state.activePlayerId
         require(victimId != avengerId) {
             "La Vengeuse est déjà éliminée : elle désigne un autre joueur."
@@ -324,7 +336,7 @@ class UndercoverGameEngine(
     }
 
     fun nextRound(state: GameState): GameState {
-        requirePhase(state, GamePhase.ROUND_RESULT)
+        if (state.phase != GamePhase.ROUND_RESULT) return state
         return state.copy(
             phase = GamePhase.CLUE,
             activePlayerId = firstActivePlayerId(state.players),
@@ -339,12 +351,12 @@ class UndercoverGameEngine(
     }
 
     fun finalGuessStarted(state: GameState): GameState {
-        requirePhase(state, GamePhase.FINAL_HANDOFF)
+        if (state.phase != GamePhase.FINAL_HANDOFF) return state
         return state.copy(phase = GamePhase.FINAL_GUESS)
     }
 
     fun submitFinalGuess(state: GameState, guess: String): GameState {
-        requirePhase(state, GamePhase.FINAL_GUESS)
+        if (state.phase != GamePhase.FINAL_GUESS) return state
         require(guess in state.finalOptions) {
             "Ce mot ne fait pas partie des propositions."
         }
@@ -660,12 +672,6 @@ class UndercoverGameEngine(
         // l'identifiant actif n'est plus lu, on retombe sur le premier
         // joueur plutôt que de planter.
         players.firstOrNull { !it.eliminated }?.id ?: players.first().id
-
-    private fun requirePhase(state: GameState, expected: GamePhase) {
-        require(state.phase == expected) {
-            "Action impossible pendant la phase ${state.phase}."
-        }
-    }
 
     companion object {
         const val MIN_PLAYERS = 3
