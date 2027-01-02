@@ -19,6 +19,7 @@ data class SetupUiState(
     val goddessCount: Int = UndercoverGameEngine.DEFAULT_GODDESS_COUNT,
     val loversCount: Int = UndercoverGameEngine.DEFAULT_LOVERS_COUNT,
     val memeCount: Int = UndercoverGameEngine.DEFAULT_MEME_COUNT,
+    val vengeuseCount: Int = UndercoverGameEngine.DEFAULT_VENGEANCE_COUNT,
     val errorMessage: String? = null
 ) : Serializable {
     companion object {
@@ -132,6 +133,15 @@ class UndercoverViewModel(
         }
     }
 
+    fun onVengeuseCountChange(count: Int) {
+        updateSetup { current ->
+            current.copy(
+                vengeuseCount = count.coerceIn(0, maxVengeuseCount(current.playerNames.size)),
+                errorMessage = null
+            )
+        }
+    }
+
     fun toggleTheme(themeId: String) {
         updateSetup { current ->
             val selectedThemes = current.selectedThemeIds.toMutableSet()
@@ -228,7 +238,8 @@ class UndercoverViewModel(
                 whiteCount = setupUiState.whiteCount,
                 goddessCount = setupUiState.goddessCount,
                 loversCount = setupUiState.loversCount,
-                memeCount = setupUiState.memeCount
+                memeCount = setupUiState.memeCount,
+                vengeanceCount = setupUiState.vengeuseCount
             )
             gameState = newGame
             savedStateHandle[GAME_STATE_KEY] = newGame
@@ -249,6 +260,10 @@ class UndercoverViewModel(
     /** Les Amoureux exigent au moins 5 joueurs : 0 ou 1 selon l'effectif. */
     private fun maxLoversCount(playerCount: Int): Int =
         if (playerCount >= UndercoverGameEngine.MIN_PLAYERS_FOR_LOVERS) 1 else 0
+
+    /** La Vengeuse exige au moins 5 joueurs : 0 ou 1 selon l'effectif. */
+    private fun maxVengeuseCount(playerCount: Int): Int =
+        if (playerCount >= UndercoverGameEngine.MIN_PLAYERS_FOR_VENGEANCE) 1 else 0
 
     /**
      * Restaure l'état de configuration, ou l'invalide explicitement s'il est
@@ -297,11 +312,13 @@ class UndercoverViewModel(
         val clampedGoddess = goddessCount.coerceIn(0, 1)
         val clampedLovers = loversCount.coerceIn(0, maxLoversCount(playerNames.size))
         val clampedMeme = memeCount.coerceIn(0, 1)
+        val clampedVengeuse = vengeuseCount.coerceIn(0, maxVengeuseCount(playerNames.size))
         return if (clampedUndercover == undercoverCount &&
             clampedWhite == whiteCount &&
             clampedGoddess == goddessCount &&
             clampedLovers == loversCount &&
-            clampedMeme == memeCount
+            clampedMeme == memeCount &&
+            clampedVengeuse == vengeuseCount
         ) {
             this
         } else {
@@ -310,7 +327,8 @@ class UndercoverViewModel(
                 whiteCount = clampedWhite,
                 goddessCount = clampedGoddess,
                 loversCount = clampedLovers,
-                memeCount = clampedMeme
+                memeCount = clampedMeme,
+                vengeuseCount = clampedVengeuse
             )
         }
     }

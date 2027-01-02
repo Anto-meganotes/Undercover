@@ -192,6 +192,64 @@ class GameStateSerializationTest {
     }
 
     @Test
+    fun setupStateWithVengeuseCanBeSerialized() {
+        val setup = SetupUiState(vengeuseCount = 1)
+
+        assertEquals(setup, roundTrip(setup))
+    }
+
+    @Test
+    fun gameStateWithAvengerCanBeSerialized() {
+        val state = UndercoverGameEngine(Random(7)).start(
+            listOf("Alice", "Bruno", "Chloé", "David", "Emma", "Lucas"),
+            WordRepository.themes,
+            vengeanceCount = 1
+        )
+        assertEquals(1, state.players.count { it.isAvenger })
+
+        val restored = roundTrip(state) as GameState
+
+        assertEquals(state, restored)
+        assertEquals(1, restored.players.count { it.isAvenger })
+    }
+
+    @Test
+    fun gameStateAfterVengeanceCanBeSerialized() {
+        val engine = UndercoverGameEngine(Random(7))
+        var state = advanceToVote(
+            engine,
+            engine.start(
+                listOf("Alice", "Bruno", "Chloé", "David", "Emma", "Lucas"),
+                WordRepository.themes,
+                vengeanceCount = 1
+            )
+        )
+        // Tout le monde vote contre la Vengeuse : la phase VENGEANCE suit.
+        val avenger = state.players.single { it.isAvenger }
+        while (state.phase == GamePhase.VOTE || state.phase == GamePhase.VOTE_HANDOFF) {
+            state = if (state.phase == GamePhase.VOTE_HANDOFF) {
+                engine.votingStarted(state)
+            } else {
+                val suspect = if (state.activePlayerId == avenger.id) {
+                    state.activePlayers.first { it.id != avenger.id }
+                } else {
+                    avenger
+                }
+                engine.vote(state, suspect.id)
+            }
+        }
+        assertEquals(GamePhase.VENGEANCE, state.phase)
+        assertEquals(state, roundTrip(state))
+
+        // Après le choix de la victime, la révélation est persistée.
+        val victim = state.activePlayers.first()
+        val result = engine.avengerVengeance(state, victim.id)
+        assertEquals(victim.id, result.vengeanceVictimId)
+
+        assertEquals(result, roundTrip(result))
+    }
+
+    @Test
     fun serialVersionUIDsArePinnedToStateSchemaVersion() {
         val classes = listOf(
             WordPair::class.java,
