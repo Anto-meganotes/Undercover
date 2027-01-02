@@ -8,7 +8,6 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -38,17 +37,17 @@ import kotlinx.coroutines.withContext
 /**
  * Sélecteur de photo de profil pour l'inscription individuelle.
  *
- * Deux voies, qui aboutissent toutes deux à une image réencodée dans le
- * stockage privé de l'app (ProfilePhotoStore) :
- * - capture via l'application appareil photo (MediaStore.ACTION_IMAGE_CAPTURE,
- *   permission CAMÉRA demandée à l'exécution, fichier temporaire privé
- *   exposé par FileProvider avec grants de lecture/écriture) ;
- * - choix dans la galerie via le photo picker système (PickVisualMedia,
- *   aucune permission requise), copié aussitôt dans le stockage privé car
- *   le grant du picker est temporaire.
+ * Une seule voie : la capture via l'application appareil photo
+ * (MediaStore.ACTION_IMAGE_CAPTURE, permission CAMÉRA demandée à l'exécution,
+ * fichier temporaire privé exposé par FileProvider avec grants de
+ * lecture/écriture). La capture est réencodée dans le stockage privé de
+ * l'app (ProfilePhotoStore) et le fichier temporaire est supprimé.
  *
  * Seule l'URI du fichier privé est remontée via [onPhotoChosen] — jamais de
- * bitmap — pour persistance dans GameState (SavedStateHandle).
+ * bitmap — pour persistance dans GameState (SavedStateHandle). Si le
+ * fichier temporaire de capture est inexploitable, l'image rendue par
+ * l'app photo dans result.data sert de repli ; à défaut, un message
+ * d'erreur explicite est affiché au lieu d'abandonner silencieusement.
  */
 @Composable
 fun ProfilePhotoPicker(
@@ -72,21 +71,32 @@ fun ProfilePhotoPicker(
         }
     }
 
-    /** Importe la source dans le stockage privé puis remet son URI. */
-    fun deliverImported(source: Uri, deleteSourceAfter: Boolean) {
+    /**
+     * Importe la capture dans le stockage privé, supprime le fichier
+     * temporaire (dans tous les cas, même si l'import échoue) puis remet
+     * l'URI privée via [onPhotoChosen]. Si l'import de [source] échoue,
+     * [fallback] (image rendue par l'app photo dans result.data) est tentée
+     * avant d'afficher une erreur. La suppression de [source] est sans
+     * effet sur une URI externe (garde-fou d'autorité de ProfilePhotoStore).
+     */
+    fun deliverImported(source: Uri, fallback: Uri? = null) {
         scope.launch {
             val imported = withContext(Dispatchers.IO) {
                 val result = store.importPhoto(source)
-                if (deleteSourceAfter) store.delete(source)
-                result
+                store.delete(source)
+                if (result == null && fallback != null && fallback != source) {
+                    store.importPhoto(fallback)
+                } else {
+                    result
+                }
             }
             if (imported != null) {
                 errorMessage = null
                 // L'ancienne photo est remplacée : son fichier privé est
                 // supprimé une fois la nouvelle URI persistée.
-                val replaced = photoUri
+                val replaced = replacedPhotoToDelete(photoUri, imported.toString())
                 onPhotoChosen(imported.toString())
-                if (replaced != null && replaced != imported.toString()) {
+                if (replaced != null) {
                     deletePrivately(Uri.parse(replaced))
                 }
             } else {
@@ -100,12 +110,22 @@ fun ProfilePhotoPicker(
     ) { result ->
         val captureUri = pendingCaptureUri
         pendingCaptureUri = null
-        if (captureUri == null) return@rememberLauncherForActivityResult
         if (result.resultCode == Activity.RESULT_OK) {
-            deliverImported(captureUri, deleteSourceAfter = true)
+            // Source de vérité : le fichier temporaire visé par
+            // EXTRA_OUTPUT. Repli : certaines apps photo rendent l'image
+            // dans result.data au lieu d'y écrire, ou le temporaire a été
+            // perdu (processus recréé pendant la capture) — dans tous les
+            // cas on ne doit pas abandonner silencieusement : sans
+            // onPhotoChosen, l'avatar resterait indéfiniment sur l'initiale.
+            val source = captureUri ?: result.data?.data
+            if (source != null) {
+                deliverImported(source, fallback = result.data?.data)
+            } else {
+                errorMessage = "La photo n'a pas pu être récupérée. Réessaie."
+            }
         } else {
             // Capture annulée : le fichier temporaire est supprimé.
-            deletePrivately(captureUri)
+            if (captureUri != null) deletePrivately(captureUri)
         }
     }
 
@@ -150,12 +170,6 @@ fun ProfilePhotoPicker(
         }
     }
 
-    val pickLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) deliverImported(uri, deleteSourceAfter = false)
-    }
-
     Column(
         modifier = modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -178,17 +192,6 @@ fun ProfilePhotoPicker(
             modifier = Modifier.fillMaxWidth()
         ) {
             Text("Prendre une photo")
-        }
-        OutlinedButton(
-            onClick = {
-                errorMessage = null
-                pickLauncher.launch(
-                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                )
-            },
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text("Choisir dans la galerie")
         }
         if (photoUri != null) {
             TextButton(
@@ -214,3 +217,13 @@ fun ProfilePhotoPicker(
         }
     }
 }
+
+/**
+ * URI de l'ancienne photo à supprimer après un remplacement par une
+ * nouvelle importée : null s'il n'y avait pas de photo précédente, ou si
+ * la nouvelle URI est identique à l'ancienne (le fichier est alors encore
+ * référencé et ne doit pas être supprimé). Fonction pure extraite pour
+ * être testable hors Android.
+ */
+internal fun replacedPhotoToDelete(previous: String?, imported: String): String? =
+    if (previous != null && previous != imported) previous else null

@@ -1406,6 +1406,26 @@ class UndercoverViewModelTest {
     }
 
     @Test
+    fun backgroundDuringCaptureKeepsPhotoAndPhase() {
+        // Non-régression (photo invisible à l'inscription) : l'ouverture de
+        // l'app caméra passe l'app en arrière-plan (ON_STOP ->
+        // onAppBackgrounded). En phase WORD_HANDOFF, cela ne doit ni changer
+        // la phase, ni avancer le joueur, ni perdre la photo persistée.
+        viewModel.startGame()
+        viewModel.onAnnouncementConfirmed()
+        val uri = "content://com.meganotes.undercover.fileprovider/profile_photos/player_1.jpg"
+        viewModel.onPlayerPhotoChange(uri)
+        val before = viewModel.gameState!!
+
+        viewModel.onAppBackgrounded()
+
+        val after = viewModel.gameState!!
+        assertEquals(GamePhase.WORD_HANDOFF, after.phase)
+        assertEquals(before.activePlayerId, after.activePlayerId)
+        assertEquals(uri, after.activePlayer.photoUri)
+    }
+
+    @Test
     fun rematchCarriesNamesAndPhotosAndPendingAnnouncement() {
         viewModel.startGame()
         viewModel.onAnnouncementConfirmed()
